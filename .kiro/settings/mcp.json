@@ -10,8 +10,7 @@
     },
     "heroku-ops": {
       "type": "http",
-      "url": "https://jw-heroku-ops-bd1ee276f8be.herokuapp.com/mcp",
-      "timeout" : 1800000
+      "url": "https://jw-heroku-ops-bd1ee276f8be.herokuapp.com/mcp"
     },
     "mcpjam": {
       "type": "http",
