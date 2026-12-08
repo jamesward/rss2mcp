@@ -36,8 +36,8 @@ The MCP server is `sbta` (this build's `./sbta --mcp`), configured in `.kiro/set
 - Tests need no Docker and no network: `FeedsSpec` serves feeds from an in-process zio-http server
   (with `HostGuard.allowAll`, since the production guard refuses localhost), and `Rss2McpSpec` runs the
   MCP server over loopback against an in-memory `Feeds`.
-- To work on zio-http-mcp together with this project, check it out at `../zio-http-mcp` and run
-  `./sbta -Dlocal ...`, which builds against that checkout instead of the published artifact.
+- To work on zio-http-mcp together with this project, check it out at `../zio-http-mcp` and list it in the
+  gitignored `.local-deps` (sbt-local-deps): the build then uses that checkout instead of the published artifact.
 
 ## Webhooks
 

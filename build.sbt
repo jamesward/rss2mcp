@@ -8,18 +8,8 @@ scalacOptions ++= Seq(
   "-Werror",
 )
 
-// ./sbta -Dlocal ...  builds against ../zio-http-mcp instead of the published artifact.
-val useLocal = sys.props.contains("local")
-val localZioHttpMcp = file("../zio-http-mcp")
-
-val zioHttpMcpSource: Option[ProjectReference] =
-  Option.when(useLocal)(RootProject(localZioHttpMcp))
-
-lazy val root = (project in file(".")).dependsOn(
-  zioHttpMcpSource.map(p => p: ClasspathDep[ProjectReference]).toSeq *
-)
-
-libraryDependencies ++= Option.when(zioHttpMcpSource.isEmpty)("com.jamesward" %% "zio-http-mcp" % "0.16.2").toSeq
+// To build against a zio-http-mcp checkout instead of the release, list it in .local-deps (sbt-local-deps; see AGENTS.md)
+libraryDependencies += "com.jamesward" %% "zio-http-mcp" % "0.16.2"
 
 val zioVersion = "2.1.27"
 
