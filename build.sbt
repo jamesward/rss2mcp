@@ -42,4 +42,4 @@ Universal / javaOptions ++= jvmFlags.map("-J" + _)
 
 skillsJarsOutputDir := Some(file(".kiro/skills"))
 
-libraryDependencies += "com.jamesward" % "skills" % "0.0.30" % Skills
+libraryDependencies += "com.jamesward" % "skills" % "0.0.32" % Skills
