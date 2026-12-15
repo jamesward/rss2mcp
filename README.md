@@ -14,7 +14,7 @@ Subscription arguments (`inputSchema`):
 
 Each event's `data` (`payloadSchema`) holds the item's `feedUrl`, `itemId`, `title`, `link`, `published`, `author`, `categories` and a plain-text `summary` shortened to 2,000 characters, so a delivery stays far below the 256 KiB limit. The item's id (`itemId`) is its RSS `guid` or Atom `id`, otherwise its link. The event id is derived from it, `item_` and 32 hex characters of its SHA-256, so it's stable and can be the `webhook-id` header, which ChatGPT wants equal to the event id.
 
-Delivery is by poll (`events/poll`), push (`events/stream`) and webhook (`events/subscribe`). Webhook subscriptions are anonymous and last at most 15 minutes between refreshes. The server runs zio-http-mcp's `KnownClients` compatibility: ChatGPT gets the draft dialect it implements (`capabilities.events`, the events methods on a 2025 session, `-32015` for a callback error, webhook delivery alone in `events/list`), chosen by its `openai-mcp` client name, and clients that don't declare the extension get the event id as `webhook-id`; zio-http-mcp's README has the details. In ChatGPT, set up a watch in Dot: see [Using it from ChatGPT](#using-it-from-chatgpt). The server reads a subscribed feed once a minute (`Main.PollInterval`), and subscriptions to the same feed share one fetch, so an event is at most about a minute behind the feed.
+Delivery is by poll (`events/poll`), push (`events/stream`) and webhook (`events/subscribe`). Webhook subscriptions are anonymous and last at most 15 minutes between refreshes. The server runs zio-http-mcp's `KnownClients` compatibility: ChatGPT gets the draft dialect it implements (`capabilities.events`, the events methods on a 2025 session, `-32015` for a callback error, webhook delivery alone in `events/list`), chosen by its `openai-mcp` client name, and clients that don't declare the extension get the event id as `webhook-id`; zio-http-mcp's README has the details. Claude Code subscribes by push (`events/stream`), not by webhook: see [Using it from Claude Code](#using-it-from-claude-code). In ChatGPT, set up a watch in Dot: see [Using it from ChatGPT](#using-it-from-chatgpt). The server reads a subscribed feed once a minute (`Main.PollInterval`), and subscriptions to the same feed share one fetch, so an event is at most about a minute behind the feed.
 
 The cursor is the publish time, in epoch milliseconds, of the newest item a subscription has passed, matched or not. A client can persist it and resume from it after a restart. That has consequences:
 
@@ -39,6 +39,24 @@ Once subscribed (a request with a cursor), a failure that may pass (an unreachab
 ## Fetching
 
 Each feed is fetched at most once a minute, whatever its number of subscriptions, and only while it has one: a subscription that ends, or isn't refreshed, stops its checks. A fetch gives up after 20 seconds (16 to connect), and keeps its connection open for 90 seconds, so a feed polled every minute reuses it rather than connecting again. A feed that fails isn't fetched again for 30 seconds, doubled for each failure in a row up to 15 minutes, and a fetch that succeeds starts over; meanwhile its checks and new subscriptions get the last error. Items published while a feed was failing are delivered by the first fetch that succeeds, as long as the feed still lists them. A webhook subscription whose callback endpoint doesn't echo the verification challenge is refused with `-32027` (`-32015` for ChatGPT).
+
+## Using it from Claude Code
+
+Claude Code's CLI supports MCP Events, still experimental: [MCP events](https://code.claude.com/docs/en/mcp#mcp-events) gives the version, plan and setting it needs. Add rss2mcp as an HTTP server, for example in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "rss2mcp": { "type": "http", "url": "https://<host>/" }
+  }
+}
+```
+
+Then ask for a watch, as in ChatGPT, and approve the subscription:
+
+> Use rss2mcp to watch https://hnrss.org/newest. Each time items arrive, post a message here with each item's title and link.
+
+Seen on 15 Dec 2026: Claude Code subscribes by push (`events/stream`), never by webhook, and posts the items in the session when they arrive. The subscription lives in the session: exiting, `/clear` or `/resume` ends it.
 
 ## Using it from ChatGPT
 
