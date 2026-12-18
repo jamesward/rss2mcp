@@ -11,10 +11,10 @@ scalacOptions ++= Seq(
 // To build against a zio-http-mcp checkout instead of the release, list it in .local-deps (sbt-local-deps; see AGENTS.md)
 libraryDependencies += "com.jamesward" %% "zio-http-mcp" % "0.16.2"
 
-val zioVersion = "2.1.27"
+val zioVersion = "2.1.28"
 
 libraryDependencies ++= Seq(
-  "com.rometools" % "rome"                      % "2.1.0",
+  "com.rometools" % "rome"                      % "2.1.2",
   "org.jsoup"     % "jsoup"                     % "1.24.1",
   "dev.zio"      %% "zio-cache"                 % "0.4.1",
   "dev.zio"      %% "zio-logging"               % "2.5.5",
@@ -42,4 +42,4 @@ Universal / javaOptions ++= jvmFlags.map("-J" + _)
 
 skillsJarsOutputDir := Some(file(".kiro/skills"))
 
-libraryDependencies += "com.jamesward" % "skills" % "0.0.32" % Skills
+libraryDependencies += "com.jamesward" % "skills" % "0.0.33" % Skills
