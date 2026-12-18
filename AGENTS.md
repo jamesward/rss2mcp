@@ -71,4 +71,4 @@ The MCP server is `sbta` (this build's `./sbta --mcp`), configured in `.kiro/set
 
 ## Exceptions
 
-None.
+- `sbt.version` stays at 2.1.2 (2.1.3 is out). With 2.1.3, `testFull` fails reproducibly: `FeedsSpec`'s "a feed served with a certificate the JDK doesn't trust isn't read" hits its 1 minute timeout, while `testFull` passes with 2.1.2 and all other bumps (2026-12-18). Try the next sbt release and drop this exception once the test passes.
