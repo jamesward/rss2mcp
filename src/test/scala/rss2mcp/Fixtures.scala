@@ -12,14 +12,17 @@ object Fixtures:
   def item(id: String, minute: Int, title: String = "A post", summary: Option[String] = None): FeedItem =
     FeedItem(ItemId(id), Some(title), Some(s"https://example.com/$id"), at(minute), None, Chunk.empty, summary, None)
 
-  final case class FakeFeeds(feeds: Ref[Map[FeedUrl, Chunk[FeedItem]]]) extends Feeds:
+  /** Feeds in memory. A feed is "fetched" the first time it's read, and cached from then on. */
+  final case class FakeFeeds(feeds: Ref[Map[FeedUrl, Chunk[FeedItem]]], read: Ref[Set[FeedUrl]]) extends Feeds:
     def items(url: FeedUrl): IO[FeedError, Chunk[FeedItem]] =
-      feeds.get.flatMap(all => ZIO.fromOption(all.get(url)).orElseFail(FeedError.HttpStatus(url, 404)))
+      read.update(_ + url) *>
+        feeds.get.flatMap(all => ZIO.fromOption(all.get(url)).orElseFail(FeedError.HttpStatus(url, 404)))
+    def wouldFetch(url: FeedUrl): UIO[Boolean] = read.get.map(!_.contains(url))
     def publish(url: FeedUrl, item: FeedItem): UIO[Unit] =
       feeds.update(all => all.updated(url, item +: all.getOrElse(url, Chunk.empty)))
 
   object FakeFeeds:
-    def make(initial: Map[FeedUrl, Chunk[FeedItem]]): UIO[FakeFeeds] = Ref.make(initial).map(FakeFeeds(_))
+    def make(initial: Map[FeedUrl, Chunk[FeedItem]]): UIO[FakeFeeds] = Ref.make(initial).zipWith(Ref.make(Set.empty[FeedUrl]))(FakeFeeds(_, _))
 
   val rss: String =
     """<?xml version="1.0" encoding="UTF-8"?>

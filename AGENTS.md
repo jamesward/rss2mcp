@@ -54,7 +54,7 @@ The MCP server is `sbta` (this build's `./sbta --mcp`), configured in `.kiro/set
 
 - Heroku app `rss2mcp`, served at `https://rss2mcp.jamesward.dev/`, one `web` dyno, with the buildpacks
   `heroku/jvm` and `https://github.com/jamesward/buildpack-scala`. Deploy with
-  `git push https://git.heroku.com/rss2mcp.git main`. Config vars: `LOG_LEVEL` (optional). heroku-ops watches it
+  `git push https://git.heroku.com/rss2mcp.git main`. Config vars: `LOG_LEVEL` (optional), `GUARD_*` (optional, see Guard below). heroku-ops watches it
   (log drain, webhook, a probe of `GET /health`, which reports each feed's subscriptions and fetches; README) and
   fires the `rss2mcp maintenance` routine on an incident. Heroku Labs `log-runtime-metrics` is on.
 - Logs are one JSON object per line on stdout (`zio-logging` console JSON logger with the SLF4J bridge,
@@ -64,6 +64,18 @@ The MCP server is `sbta` (this build's `./sbta --mcp`), configured in `.kiro/set
   from zio-http-mcp, every events method and webhook POST. `DEBUG` adds every feed check, each HTTP hop of a
   fetch, and webhook watermarks. Request bodies, tokens and webhook secrets are never logged; a session id is
   logged as its first 8 characters.
+- Guard: zio-http-guard (`Rss2McpGuard`) is outermost on every route, MCP and `/health` included, with the
+  request logger inside it (its lines carry `client_ip`, `guard_tier`, `guard_reason`) and `request_id`
+  outside it (so `guard_blocked` lines carry it too). A path no route has is a `404` route inside the guard,
+  since middleware applies only to matched routes. It budgets reads of a feed that would be fetched (not
+  cached, not backing off; `Feeds.wouldFetch`): `tools/call` of `get_item` and `events/subscribe`,
+  `events/poll` and `events/stream` of `feed.item.published`, judged by the body's `feedUrl`, per client IP,
+  `GUARD_FEED_NEW_KEYS_PER_CLIENT` (default 60) per `GUARD_FEED_NEW_KEYS_WINDOW` (default 10m), then `429`.
+  Checks a subscription runs after its request (webhook deliveries, push streams) aren't requests and
+  aren't budgeted. Scanner probes (`Probe.suspectPath`, judged without `.well-known` segments for MCP OAuth
+  discovery) are a `404` that flags the client; `ClientHints.detector` too. `GET /health` is never judged
+  and always passes. Other thresholds and the mode (`GUARD_MODE=observe`) are zio-http-guard's `GUARD_*`
+  vars. Tests: `GuardSpec`.
 
 ## Maintenance routine
 

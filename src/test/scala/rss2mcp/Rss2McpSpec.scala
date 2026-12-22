@@ -24,8 +24,10 @@ object Rss2McpSpec extends ZIOSpecDefault:
       store  <- InMemoryWebhookStore.layer.build.map(_.get)
       server <- Rss2Mcp.server(100.millis, localWebhooks)
                   .provideSomeLayer[Scope](ZLayer.succeed[Feeds](feeds) ++ ZLayer.succeed(store))
+      guard  <- Rss2McpGuard.make(feeds.wouldFetch)
       port   <- Server.install(Rss2Mcp.routes(server) ++ extra)
-                  .provideSomeLayer[Server & Scope](ZLayer.succeed[Feeds](feeds) ++ ZLayer.succeed(store) ++ McpServer.State.default)
+                  .provideSomeLayer[Server & Scope](ZLayer.succeed[Feeds](feeds) ++ ZLayer.succeed(store) ++
+                    McpServer.State.default ++ ZLayer.succeed(guard))
     yield (feeds, port, McpClientConfig(s"http://localhost:$port/"))
 
   private def health(port: Int) =

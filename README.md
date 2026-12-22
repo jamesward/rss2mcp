@@ -83,6 +83,7 @@ In the server's logs, Dot subscribes with the User-Agent `openai-mcp/1.0.0` and 
 - Feed text comes from whoever publishes the feed. It reaches the agent as data, and the event and tool descriptions say to treat it as data, but that doesn't stop a prompt injection. Agents should act on it with that in mind.
 - HTML in feed text is reduced to plain text (jsoup). A `DOCTYPE` is allowed, as RSS 0.91 feeds declare one, but Rome turns off external entities and external DTDs and expands no entity, so an XML external entity reads nothing.
 - The server only fetches `http` and `https` URLs without credentials. It refuses hosts that resolve to loopback, private, link-local (including cloud metadata endpoints), CGNAT or multicast addresses, and checks again on every redirect (at most 5). A DNS answer that changes between the check and the connection isn't caught.
+- Each client (by IP) may read at most 60 feeds that aren't cached per 10 minutes, by `get_item` or an events subscribe, poll or stream; more get HTTP `429`. Feeds already cached don't count. Scanner probes (`/.env`, `*.php`) get a `404` and block the client for 10 minutes ([zio-http-guard](https://github.com/jamesward/zio-http-guard)).
 - A feed body is limited to 5 MiB and a fetch to 30 seconds. A feed's TLS certificate and host name are checked against the JDK's trust store (zio-http's default client accepts any certificate).
 
 ## Not implemented yet
