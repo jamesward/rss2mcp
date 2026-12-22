@@ -11,6 +11,9 @@ import java.net.{Inet6Address, InetAddress}
 trait Feeds:
   def items(url: FeedUrl): IO[FeedError, Chunk[FeedItem]]
 
+  /** Whether `items(url)` now would fetch the feed: it isn't cached and isn't backing off. */
+  def wouldFetch(url: FeedUrl): UIO[Boolean]
+
   /** How reading each feed asked for in the last hour has gone. */
   def stats: UIO[Map[FeedUrl, FeedStats]] = ZIO.succeed(Map.empty)
 
@@ -94,6 +97,12 @@ object Feeds:
                   LogAnnotation("retry_at", f.retryAt.toString))(ZIO.logDebug("Feed backing off")) *> ZIO.fail(f.error)
               case None =>
                 cache.get(url).forkIn(scope).flatMap(_.join).tapBoth(failed(url, _), _ => failing.update(_ - url))
+
+        // A fetch in progress counts as cached: callers share it.
+        def wouldFetch(url: FeedUrl): UIO[Boolean] =
+          Clock.instant.flatMap: now =>
+            failing.get.map(_.get(url).exists(_.retryAt.isAfter(now))).flatMap: backingOff =>
+              if backingOff then ZIO.succeed(false) else cache.contains(url).map(!_)
 
         override def stats: UIO[Map[FeedUrl, FeedStats]] =
           Clock.instant.flatMap: now =>

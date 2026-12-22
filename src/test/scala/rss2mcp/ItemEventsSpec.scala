@@ -73,7 +73,9 @@ object ItemEventsSpec extends ZIOSpecDefault:
       )
     ,
     test("once subscribed, a feed that may come back keeps the cursor and gets nothing, rather than an error"):
-      val down: Feeds = (url: FeedUrl) => ZIO.fail(FeedError.Unreachable(url, "connection timed out"))
+      val down: Feeds = new Feeds:
+        def items(url: FeedUrl): IO[FeedError, Chunk[FeedItem]] = ZIO.fail(FeedError.Unreachable(url, "connection timed out"))
+        def wouldFetch(url: FeedUrl): UIO[Boolean] = ZIO.succeed(true)
       val request = (from: Option[McpEventCursor]) =>
         McpEventRequest(everything, from, None, 100, McpRequestContext(ProtocolVersion.V2026_07_28))
       for
