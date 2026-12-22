@@ -77,12 +77,10 @@ object Rss2Mcp:
    * The MCP endpoint, and `GET /health` (heroku-ops probes it every minute, so it isn't logged),
    * behind the guard. The request logger is inside the guard, so its lines carry `client_ip`,
    * `guard_tier` and `guard_reason`; the request id is outside it, so the guard's `guard_blocked`
-   * lines carry `request_id` too. Middleware applies only to the routes a request matches, so
-   * every other request (`/.env`, `/wp-login.php`) is a `404` route inside the guard: a probe of a
-   * path the server doesn't have still flags the client.
+   * lines carry `request_id` too. The guard adds a `404` for every other path (`/.env`,
+   * `/wp-login.php`), so a probe of a path the server doesn't have still flags the client.
    */
   def routes(server: McpServer[Feeds]): Routes[Feeds & McpWebhookStore & McpServer.State & Guard, Response] =
     (Health.routes ++
-      (server.routes @@ requestHeaders @@ Middleware.requestLogging(loggedRequestHeaders = ClientId.identifyingHeaders)) ++
-      Routes(RoutePattern.any -> Handler.notFound))
+      (server.routes @@ requestHeaders @@ Middleware.requestLogging(loggedRequestHeaders = ClientId.identifyingHeaders)))
       @@ Guard.fromEnvironment @@ requestId

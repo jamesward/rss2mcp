@@ -66,8 +66,8 @@ The MCP server is `sbta` (this build's `./sbta --mcp`), configured in `.kiro/set
   logged as its first 8 characters.
 - Guard: zio-http-guard (`Rss2McpGuard`) is outermost on every route, MCP and `/health` included, with the
   request logger inside it (its lines carry `client_ip`, `guard_tier`, `guard_reason`) and `request_id`
-  outside it (so `guard_blocked` lines carry it too). A path no route has is a `404` route inside the guard,
-  since middleware applies only to matched routes. It budgets reads of a feed that would be fetched (not
+  outside it (so `guard_blocked` lines carry it too). A path no route has is a `404` that zio-http-guard
+  adds inside the guard, so it judges those too. It budgets reads of a feed that would be fetched (not
   cached, not backing off; `Feeds.wouldFetch`): `tools/call` of `get_item` and `events/subscribe`,
   `events/poll` and `events/stream` of `feed.item.published`, judged by the body's `feedUrl`, per client IP,
   `GUARD_FEED_NEW_KEYS_PER_CLIENT` (default 60) per `GUARD_FEED_NEW_KEYS_WINDOW` (default 10m), then `429`.

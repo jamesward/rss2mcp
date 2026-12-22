@@ -17,7 +17,7 @@ libraryDependencies ++= Seq(
   "com.rometools" % "rome"                      % "2.1.2",
   "org.jsoup"     % "jsoup"                     % "1.24.1",
   "dev.zio"      %% "zio-cache"                 % "0.4.1",
-  "com.jamesward" %% "zio-http-guard"           % "0.4.0",
+  "com.jamesward" %% "zio-http-guard"           % "0.4.1",
   "dev.zio"      %% "zio-logging"               % "2.5.5",
   "dev.zio"      %% "zio-logging-slf4j2-bridge" % "2.5.5",
   "dev.zio" %% "zio-test"     % zioVersion % Test,
