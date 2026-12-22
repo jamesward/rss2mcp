@@ -120,8 +120,11 @@ object FeedsSpec extends ZIOSpecDefault:
       )
     ,
     test("a feed served with a certificate the JDK doesn't trust isn't read"):
-      ZIO.scoped:
-        for
+      // The refused handshake leaves a channel that closing the TLS server and the client's pool can
+      // wait on indefinitely (zio-http; intermittent, and in every CI run since 2026-12-22), so the
+      // scope is closed in the background with a bound: the fetch's error is what's tested.
+      ZIO.acquireReleaseExitWith(Scope.make)((scope, exit) => scope.close(exit).timeout(5.seconds).forkDaemon): scope =>
+        (for
           ssl    <- ZIO.succeed(SSLConfig.fromJavaxNetSslKeyStoreResource("self-signed.p12", zio.Config.Secret("changeit")))
           tls    <- Server.defaultWith(_.onAnyOpenPort.ssl(ssl)).build
           port   <- Server.install(routes).provideEnvironment(tls)
@@ -130,7 +133,7 @@ object FeedsSpec extends ZIOSpecDefault:
           error  <- feeds.items(target).flip
         yield assertTrue(error match
           case FeedError.Unreachable(url, _) => url == target
-          case _                             => false)
+          case _                             => false)).provideEnvironment(ZEnvironment(scope))
     ,
     test("follows a redirect"):
       withFeeds(Feeds.Config(), HostGuard.allowAll): (port, feeds) =>
