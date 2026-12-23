@@ -102,7 +102,7 @@ priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcp.ClientI
 }
 
 test "rss2mcp: discovery, poll, push, webhook, get_item and health over HTTP" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()), rss.Routes } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()) } {
         let (hooks, hook_port) = feed_site()?
         defer std.sys.Net.close_quiet(move hooks)
         let (site_l, site) = feed_site()?
@@ -114,7 +114,7 @@ test "rss2mcp: discovery, poll, push, webhook, get_item and health over HTTP" {
             let feeds = fork { serve_feeds(site_l) }
             defer std.tasks.Task.cancel(move feeds)
             let server = fork {
-                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None } {
+                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None, rss.Routes } {
                     mcp.serve_http_with(rss.server(), mcp.HttpConfig { path: "/", workers: 8, allowed_hosts: ["*"] }, .None, listener)
                 }
             }
@@ -218,14 +218,14 @@ priv fn session_header(port: u16, agent: str) -> str needs { std.sys.Net } {
 }
 
 test "rss2mcp: ChatGPT (openai-mcp) gets its dialect on a 2025 session; others don't" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()), rss.Routes } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()) } {
         let listener = mcp.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
         let list = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"events/list\",\"params\":{}}"
         let (chatgpt, other) = scope {
             let server = fork {
-                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None } {
+                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None, rss.Routes } {
                     mcp.serve_http_with(rss.server(), rss.http_config(), .None, listener)
                 }
             }
@@ -259,13 +259,13 @@ priv fn get_root(port: u16, headers: str) -> (u16, str, str) needs { std.sys.Net
 }
 
 test "rss2mcp: a browser's GET / is the page about the server; an MCP client's isn't" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()), rss.Routes } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()) } {
         let listener = mcp.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
         let (page, forwarded, hostile, client) = scope {
             let server = fork {
-                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None } {
+                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None, rss.Routes } {
                     mcp.serve_http_with(rss.server(), mcp.HttpConfig { path: "/", workers: 4, allowed_hosts: ["*"] }, .None, listener)
                 }
             }

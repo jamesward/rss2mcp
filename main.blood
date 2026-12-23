@@ -24,10 +24,10 @@ pub fn rss.webhooks() -> mcp.WebhookConfig {
 }
 
 /// The HTTP settings: the MCP endpoint at `/`, any `Host` (the router names the server by
-/// several), and enough workers for the push streams clients hold open, each of which holds
-/// one. Idle keep-alive connections hold none.
+/// several), and four reactor threads. Workers run tool calls; open streams and idle
+/// connections hold none.
 pub fn rss.http_config() -> mcp.HttpConfig {
-    mcp.HttpConfig { path: "/", workers: 128, allowed_hosts: ["*"] }
+    mcp.HttpConfig { path: "/", workers: 16, reactors: 4, allowed_hosts: ["*"] }
 }
 
 /// The listen backlog: room for a burst of new connections while the poller accepts them.

@@ -74,41 +74,82 @@ pub fn rss.health_report() -> rss.HealthReport needs { rss.Feeds, mcp.Webhooks }
     rss.HealthReport { status: "ok", version: rss.VERSION, webhookSubscriptions: total, feeds }
 }
 
-/// `/health`, the page at `/` for a browser, and a log line for each request.
-pub layer rss.Routes: mcp.HttpRoutes needs { rss.Feeds, mcp.Webhooks, std.Log } {
-    fn observe(req: mcp.HttpExchange) {
-        // heroku-ops probes /health every minute: not logged.
-        if req.path == "/health" { return }
-        let session = req.header("mcp-session-id")
-        let shown_session = if session.is_empty() { "-" } else if session.len() > 8 { "${session[0..8]}…" } else { session.clone() }
-        let auth = req.header("authorization")
-        let scheme = if auth.is_empty() { "none" } else { auth.split(" ")[0].clone() }
-        std.Log.log(.Info, "rss.http", "Request received", [
-            .Str("request_id", rss.or_dash(req.header("x-request-id"))),
-            .Str("http_method", req.method),
-            .Str("path", req.path),
-            .Str("user_agent", rss.or_dash(req.header("user-agent"))),
-            .Str("mcp_method", rss.or_dash(req.header("mcp-method"))),
-            .Str("mcp_name", rss.or_dash(req.header("mcp-name"))),
-            .Str("mcp_protocol_version", rss.or_dash(req.header("mcp-protocol-version"))),
-            .Str("mcp_session", shown_session),
-            .Str("authorization", scheme),
-            .Str("content_type", rss.or_dash(req.header("content-type"))),
-            .Str("content_length", rss.or_dash(req.header("content-length"))),
-            .Str("accept", rss.or_dash(req.header("accept"))),
-        ])
-    }
+/// The site around the MCP endpoint: `/health`, and the page at `/` for a browser (MCP shares
+/// `GET /`, and takes a client's).
+@derive(http.Api)
+pub service rss.Site {
+    @http.get(path: "/health")
+    fn health() -> http.Response
 
-    fn route(req: mcp.HttpExchange) -> Option<mcp.HttpReply> {
-        if req.path == "/health" && (req.method == "GET" || req.method == "HEAD") {
-            return .Some(mcp.HttpReply { body: std.json.encode(rss.health_report()) })
+    @http.get(path: "/")
+    @http.headers(host: "Host", proto: "X-Forwarded-Proto")
+    fn home(host: Option<str>, proto: Option<str>) -> http.Response
+}
+
+pub layer rss.Site.Live: rss.Site needs { rss.Feeds, mcp.Webhooks } {
+    fn health() -> http.Response {
+        http.Response { status: 200u16, content_type: "application/json", headers: "", body: http.Body.Text(std.json.encode(rss.health_report())) }
+    }
+    fn home(host: Option<str>, proto: Option<str>) -> http.Response {
+        let page = rss.home_page(rss.base_url(host ?? "", proto ?? ""))
+        http.Response {
+            status: 200u16,
+            content_type: "text/html; charset=utf-8",
+            headers: "Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'\r\n",
+            body: http.Body.Text(page),
         }
-        // A browser's GET of the MCP endpoint: the page about the server.
-        if req.path == "/" && req.method == "GET" {
-            let page = rss.home_page(rss.base_url(req.header("host"), req.header("x-forwarded-proto")))
-            return .Some(mcp.HttpReply { content_type: "text/html; charset=utf-8", body: page, headers: "Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'\r\n" })
+    }
+}
+
+/// The site's routes and the request log, on each reactor thread.
+pub layer rss.Routes: mcp.Routes needs { rss.Feeds, mcp.Webhooks, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    fn serve(r: mcp.Reactor) {
+        provide { rss.Site.Live, rss.Site.App, http.Exchange.FromApp, rss.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor(r) }
+    }
+}
+
+/// A log line for each request, MCP's included, as its head arrives.
+pub layer rss.RequestLog: http.Exchange needs { http.Exchange, std.Log } {
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let path = std.text.from_utf8_lossy(req.path())
+        // heroku-ops probes /health every minute: not logged.
+        if path != "/health" {
+            let session = req.header("mcp-session-id") ?? ""
+            let shown_session = if session.is_empty() { "-" } else if session.len() > 8 { "${session[0..8]}…" } else { session.clone() }
+            let auth = req.header("authorization") ?? ""
+            let scheme = if auth.is_empty() { "none" } else { auth.split(" ")[0].clone() }
+            std.Log.log(.Info, "rss.http", "Request received", [
+                .Str("request_id", rss.header_or_dash(req, "x-request-id")),
+                .Str("http_method", rss.method_name(req.method())),
+                .Str("path", path),
+                .Str("user_agent", rss.header_or_dash(req, "user-agent")),
+                .Str("mcp_method", rss.header_or_dash(req, "mcp-method")),
+                .Str("mcp_name", rss.header_or_dash(req, "mcp-name")),
+                .Str("mcp_protocol_version", rss.header_or_dash(req, "mcp-protocol-version")),
+                .Str("mcp_session", shown_session),
+                .Str("authorization", scheme),
+                .Str("content_type", rss.header_or_dash(req, "content-type")),
+                .Str("content_length", rss.header_or_dash(req, "content-length")),
+                .Str("accept", rss.header_or_dash(req, "accept")),
+            ])
         }
-        .None
+        http.Exchange.check_head(meta, req)
+    }
+    ..
+}
+
+priv fn rss.header_or_dash(req: http.Request, name: str) -> str { rss.or_dash(req.header(name) ?? "") }
+
+priv fn rss.method_name(m: http.Method) -> str {
+    match m {
+        .Get => "GET",
+        .Head => "HEAD",
+        .Post => "POST",
+        .Put => "PUT",
+        .Delete => "DELETE",
+        .Patch => "PATCH",
+        .Options => "OPTIONS",
+        _ => "OTHER",
     }
 }
 
