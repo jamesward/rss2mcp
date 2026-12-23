@@ -65,8 +65,8 @@ Lock {
       url: "https://github.com/jamesward/blood-mcp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "b152b0ba5741b7e75179cd79bdf92e1b0c9fc1f6"
-      hash: "blake3:598300db7ccef556a43570bb775c0c254ba910aea828ca790187b27c71366d6f"
+      commit: "e16035375e9e91c0230fe4ebeec527dd4048ec3d"
+      hash: "blake3:b7f8e76333063f06562a35fcad9738ef5fb79323cd4bc1cc413823f13f0b3c5f"
       deps: ["http", "http.tls", "jose", "yaml"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }

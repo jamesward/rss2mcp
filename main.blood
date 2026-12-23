@@ -24,10 +24,14 @@ pub fn rss.webhooks() -> mcp.WebhookConfig {
 }
 
 /// The HTTP settings: the MCP endpoint at `/`, any `Host` (the router names the server by
-/// several), and enough workers for the push streams clients hold open.
+/// several), and enough workers for the push streams clients hold open, each of which holds
+/// one. Idle keep-alive connections hold none.
 pub fn rss.http_config() -> mcp.HttpConfig {
-    mcp.HttpConfig { path: "/", workers: 64, allowed_hosts: ["*"] }
+    mcp.HttpConfig { path: "/", workers: 128, allowed_hosts: ["*"] }
 }
+
+/// The listen backlog: room for a burst of new connections while the poller accepts them.
+pub const rss.LISTEN_BACKLOG: i32 = 1_024
 
 /// The port to listen on: `PORT` (Heroku sets it), else 8080.
 pub fn rss.port_from(value: Option<str>) -> u16 {
@@ -56,7 +60,7 @@ pub fn main() -> u8 {
         } {
             let hooks = rss.webhooks()
             std.Log.log(.Info, "rss", "rss2mcp starting", [.Uint("port", port.to_u64()), .Str("version", rss.VERSION), .Uint("poll_interval_ms", rss.POLL_INTERVAL_MS), .Uint("webhook_max_ttl_ms", hooks.max_ttl_ms), .Bool("webhook_anonymous", hooks.anonymous)])
-            let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(port), std.sys.ListenOptions {}) catch {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(port), std.sys.ListenOptions { backlog: rss.LISTEN_BACKLOG }) catch {
                 e => {
                     std.Log.log(.Error, "rss", "Can't listen", [.Uint("port", port.to_u64()), .Str("error", std.text.show(e))])
                     return 1
