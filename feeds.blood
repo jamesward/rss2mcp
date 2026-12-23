@@ -74,6 +74,8 @@ priv struct FeedEntry {
 
 priv struct FeedsState {
     feeds: Map<str, FeedEntry> = Map.new()
+    /// Hosts found to speak only TLS 1.2: fetched with curl from the start.
+    tls12: Vec<str> = []
 }
 
 /// A stats entry is dropped when its feed wasn't asked for in this long.
@@ -127,10 +129,14 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                 },
                 .Fetch => {
                     let started = mcp.wall_ms()
-                    let got = try rss.fetch_feed(config, url)
+                    let tls12 = std.sync.Shared.with_mutex(state) { mut s => s.tls12.clone() }
+                    let got = try rss.fetch_feed(config, url, mut tls12)
                     let took = mcp.wall_ms() - started
                     let done = mcp.wall_ms()
                     std.sync.Shared.with_mutex(state) { mut s =>
+                        for h in tls12 {
+                            if !s.tls12.contains(h) && s.tls12.len() < 1_000 { s.tls12.push(h.clone()) }
+                        }
                         let e = s.feeds.remove(url) ?? FeedEntry {}
                         e.fetching = false
                         e.stats.fetches += 1
@@ -196,9 +202,9 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
 /// Fetches and parses the feed at `url`, following up to `max_redirects` redirects. Every hop's
 /// address is checked as it's connected to: a host that resolves to a non-public address is
 /// `Blocked`.
-pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str) -> Vec<rss.FeedItem> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
+pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) -> Vec<rss.FeedItem> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
     let started = std.sys.Clock.now()
-    let got = try rss.fetch_bytes(config, url)
+    let got = try rss.fetch_bytes(config, url, mut tls12)
     let ms = (std.sys.Clock.now() - started) / 1_000_000
     let bytes = match got {
         .Ok(b) => b,
@@ -222,7 +228,7 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str) -> Vec<rss.FeedItem> ne
 }
 
 /// The feed's bytes, through its redirects.
-priv fn rss.fetch_bytes(config: rss.FeedsConfig, url: str) -> Vec<u8> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
+priv fn rss.fetch_bytes(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) -> Vec<u8> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
     let deadline = std.sys.Clock.now() + config.timeout_ms * 1_000_000
     let current = url.clone()
     for hop in 0..config.max_redirects + 1 {
@@ -235,7 +241,10 @@ priv fn rss.fetch_bytes(config: rss.FeedsConfig, url: str) -> Vec<u8> needs { st
             req = (try req.clone().with_header(n, v)).ok() ?? req
         }
         let cfg = http.StreamConfig { allow_http: true, allow_private_ips: config.allow_private, max_body_bytes: .Some(config.max_bytes + 1) }
-        let got = provide { http.tls.Live, http.DnsLookup } {
+        let host = ((try http.parse_url(current)).ok().map { move u => u.host.clone() }) ?? ""
+        // A host known to speak only TLS 1.2 goes to curl at once.
+        let known_old = config.curl_fallback && current.starts_with("https://") && tls12.contains(host)
+        let got = if known_old { Result<(u16, str, Vec<u8>), http.ClientError>.Err(http.ClientError.Request { method: http.Method.Get, url: current.clone(), kind: http.RequestError.Tls { kind: http.TlsErrorKind.Protocol, detail: "code: 70 (known)" } }) } else { provide { http.tls.Live, http.DnsLookup } {
             try {
                 let s = http.HttpStream.open(req, cfg)?
                 defer http.HttpStream.close(move s)
@@ -244,13 +253,15 @@ priv fn rss.fetch_bytes(config: rss.FeedsConfig, url: str) -> Vec<u8> needs { st
                 let body: Vec<u8> = if status >= 200 && status < 300 { s.read_all_bytes()? } else { [] }
                 (status, location, body)
             }
-        }
+        } }
         let (status, location, body) = match got {
             .Ok(r) => r,
             .Err(e) => {
                 if !(config.curl_fallback && rss.needs_older_tls(e)) { fail rss.fetch_error(config, url, e) }
                 std.Log.log(.Debug, "rss.feeds", "Feed host needs TLS 1.2: fetching with curl", [.Str("feed", url), .Str("hop", current)])
-                rss.curl_hop(config, url, current, left)?
+                let r = rss.curl_hop(config, url, current, left)?
+                if !tls12.contains(host) { tls12.push(host.clone()) }
+                r
             },
         }
         std.Log.log(.Debug, "rss.feeds", "Feed answered", [.Str("feed", url), .Str("hop", current), .Uint("status", status.to_u64()), .Str("location", location)])
