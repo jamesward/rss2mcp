@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep {
             name: "mcp",
-            source: .Git { url: "file:///home/jw/projects/blood-mcp", branch: "main" },
+            source: .Git { url: "https://github.com/jamesward/blood-mcp", branch: "main" },
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio],
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

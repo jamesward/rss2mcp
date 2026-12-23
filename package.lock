@@ -34,11 +34,11 @@ Lock {
     }
     LockedDep {
       name: "mcp"
-      url: "file:///home/jw/projects/blood-mcp"
+      url: "https://github.com/jamesward/blood-mcp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "dd641c51bd8069cd677f10b2f1b62933295e576e"
-      hash: "blake3:7f87880d424beadb26ca37f4af5178f372d897ab91bd1791a39b5c91b0ab25ef"
+      commit: "c1156f21a7ea6545b9ad6497167c2f9b8931a1b5"
+      hash: "blake3:862b0e3de771c2018f713e8ca035731e81645b218999f09fe041575dfef29dcd"
       deps: ["http", "http.tls", "jose", "yaml"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }
