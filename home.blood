@@ -17,107 +17,103 @@ pub fn rss.base_url(host: str, forwarded_proto: str) -> str {
     "${scheme}://${name}/"
 }
 
-/// `text` safe inside HTML text and attribute values.
-pub fn rss.html_escape(text: str) -> str {
-    let out = ""
-    for i in 0..text.len() {
-        let b = text.byte(i)
-        if b == '&' { out.push("&amp;") }
-        else if b == '<' { out.push("&lt;") }
-        else if b == '>' { out.push("&gt;") }
-        else if b == '"' { out.push("&quot;") }
-        else if b == '\'' { out.push("&#39;") }
-        else { out.push(text[i..i + 1]) }
+/// The page: what rss2mcp is, and how to add it to each agent, checked when compiled
+/// (`html.Document`).
+@derive(html.Document)
+@html.Document(src: """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>rss2mcp: RSS and Atom feeds as MCP Events</title>
+    <style>
+    body { font: 16px/1.55 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
+    h1 { font-size: 1.8rem; margin-bottom: .2rem; }
+    h2 { font-size: 1.3rem; margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; }
+    h3 { font-size: 1.1rem; margin-top: 1.6rem; }
+    code, pre { font: 14px/1.45 ui-monospace, monospace; background: #f4f4f4; border-radius: 4px; }
+    code { padding: .1rem .3rem; }
+    pre { padding: .7rem .9rem; overflow-x: auto; white-space: pre-wrap; }
+    .note { background: #fff8e1; border-left: 4px solid #f0b400; padding: .6rem .9rem; }
+    .muted { color: #666; font-size: .9rem; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #161616; color: #e6e6e6; }
+      code, pre { background: #262626; }
+      h2 { border-color: #333; }
+      .note { background: #2b2410; }
+      .muted { color: #999; }
+      a { color: #8ab4f8; }
     }
-    out
+    </style>
+    </head>
+    <body>
+    <h1>rss2mcp</h1>
+    <p>An <a href="https://modelcontextprotocol.io/">MCP</a> server that turns RSS and Atom feeds into <a href="https://modelcontextprotocol.io/extensions/events/overview">MCP Events</a>. Ask your AI agent to watch a feed, and it's told about each new item, about a minute after the item is published, without you asking again.</p>
+
+    <p>Server URL (Streamable HTTP, no sign-in):</p>
+    <pre>{{base}}</pre>
+
+    <ul>
+    <li><strong>Event <code>feed.item.published</code></strong>: subscribe with a <code>feedUrl</code>, and optionally <code>keywords</code> to get only items that mention one of them. Each event has the item's title, link, publish time, author, categories and a plain-text summary.</li>
+    <li><strong>Tool <code>get_item</code></strong>: an item's full text, from its <code>feedUrl</code> and <code>itemId</code>.</li>
+    </ul>
+
+    <h2>Before you start</h2>
+    <div class="note">
+    <p><strong>Few agents can subscribe to MCP Events yet.</strong> Events became an official MCP extension, still in beta, on 19 November 2026. Most MCP clients don't support it, and the ones that do are experimental, need a setting turned on, or work only in some places. The agents below were each tried with this server. Others, such as LobeHub, Hermes Agent, OpenClaw and Postman, are reported to support Events but weren't tried here; <a href="https://mcpclients.dev/?f=events#board">mcpclients.dev</a> tracks which clients do.</p>
+    </div>
+    <ul>
+    <li><strong>Feed text is written by whoever publishes the feed.</strong> It reaches your agent as data, but it can still try to steer the agent (prompt injection), and the agent may act on it while you're away, with your permissions. Watch feeds you trust.</li>
+    <li>Feeds are read once a minute. After a server restart, items can arrive up to 15 minutes late; they're lost only if the feed has dropped them by then.</li>
+    </ul>
+
+    <h2>Claude Code</h2>
+    <p>Claude Code's terminal CLI subscribes by push. Its <a href="https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server">MCP events</a> support is in public beta and needs:</p>
+    <ul>
+    <li>Claude Code v2.1.345 or later, signed in with claude.ai on a Pro, Max or Ultra plan;</li>
+    <li>a local, interactive terminal session, with Code Mode off and a model that supports auto mode.</li>
+    </ul>
+    <p>Add the server:</p>
+    <pre>claude mcp add --transport http rss2mcp {{base}}</pre>
+    <p>Start Claude Code with events turned on:</p>
+    <pre>CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude</pre>
+    <p>Then ask for a watch, and approve the permission prompt:</p>
+    <pre>{{prompt}}</pre>
+    <p class="muted">The subscription lives in the session: exiting, <code>/clear</code> or <code>/resume</code> ends it, and Claude stops responding to events after 20 responses without a message from you. Stop one with <code>/tasks</code>.</p>
+
+    <h2>ChatGPT</h2>
+    <p>ChatGPT subscribes by webhook. Turn on developer mode, add a custom MCP server (connector) at:</p>
+    <pre>{{base}}</pre>
+    <p>with <strong>No Authentication</strong>. Then ask for a watch in a <a href="https://learn.chatgpt.com/docs/dots">Dot</a>:</p>
+    <pre>{{prompt}}</pre>
+    <p class="muted">Ask in Dot. A watch set up from a Work chat subscribes and receives every item, but as of 23 November 2026 posted no message in the chat, with this server and others. See OpenAI's <a href="https://developers.openai.com/plugins/build/mcp-events">MCP Events</a> page for where it's available.</p>
+
+    <h2>opencode</h2>
+    <p><a href="https://opencode.ai/">opencode</a> v2 (the <code>@opencode/cli</code> package; 1.x has no events) subscribes by push and runs an <em>automation</em> for each item, in its background service, even with no terminal open. Add the server, from your project's directory:</p>
+    <pre>opencode mcp add rss2mcp --url {{base}}</pre>
+    <p>Then ask for a watch:</p>
+    <pre>Use rss2mcp to watch https://hnrss.org/newest. Each time items arrive, append each item's title and link as a line to items.md.</pre>
+    <p class="muted">opencode makes the automation with its <code>automation_create</code> tool; list, pause or delete automations with <code>/automation</code>. Check what it stored: the model writes the configuration. An automation keeps running, using your model and permissions, until you remove it. If items stop arriving, <code>opencode service restart</code>: in one try, the first items were acted on only after a restart.</p>
+
+    <h2>More</h2>
+    <ul>
+    <li>Source and full documentation: <a href="https://github.com/jamesward/rss2mcp">github.com/jamesward/rss2mcp</a></li>
+    <li>How reading feeds is going: <a href="{{base}}health">/health</a></li>
+    </ul>
+    </body>
+    </html>
+    """)
+pub struct rss.HomePage {
+    /// The server's URL.
+    base: html.Url
+    /// The watch to ask for.
+    prompt: str
 }
 
 /// The page, for a server at `base` (as `rss.base_url` gives it).
 pub fn rss.home_page(base: str) -> str {
-    let url = rss.html_escape(base)
+    let url = html.Url.parse(base) ?? html.Url.parse("https://rss2mcp.jamesward.dev/") ?? return ""
     let prompt = "Use rss2mcp to watch https://hnrss.org/newest. Each time items arrive, post a message here with each item's title and link."
-    """
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rss2mcp: RSS and Atom feeds as MCP Events</title>
-<style>
-body { font: 16px/1.55 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
-h1 { font-size: 1.8rem; margin-bottom: .2rem; }
-h2 { font-size: 1.3rem; margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; }
-h3 { font-size: 1.1rem; margin-top: 1.6rem; }
-code, pre { font: 14px/1.45 ui-monospace, monospace; background: #f4f4f4; border-radius: 4px; }
-code { padding: .1rem .3rem; }
-pre { padding: .7rem .9rem; overflow-x: auto; white-space: pre-wrap; }
-.note { background: #fff8e1; border-left: 4px solid #f0b400; padding: .6rem .9rem; }
-.muted { color: #666; font-size: .9rem; }
-@media (prefers-color-scheme: dark) {
-  body { background: #161616; color: #e6e6e6; }
-  code, pre { background: #262626; }
-  h2 { border-color: #333; }
-  .note { background: #2b2410; }
-  .muted { color: #999; }
-  a { color: #8ab4f8; }
-}
-</style>
-</head>
-<body>
-<h1>rss2mcp</h1>
-<p>An <a href="https://modelcontextprotocol.io/">MCP</a> server that turns RSS and Atom feeds into <a href="https://modelcontextprotocol.io/extensions/events/overview">MCP Events</a>. Ask your AI agent to watch a feed, and it's told about each new item, about a minute after the item is published, without you asking again.</p>
-
-<p>Server URL (Streamable HTTP, no sign-in):</p>
-<pre>${url}</pre>
-
-<ul>
-<li><strong>Event <code>feed.item.published</code></strong>: subscribe with a <code>feedUrl</code>, and optionally <code>keywords</code> to get only items that mention one of them. Each event has the item's title, link, publish time, author, categories and a plain-text summary.</li>
-<li><strong>Tool <code>get_item</code></strong>: an item's full text, from its <code>feedUrl</code> and <code>itemId</code>.</li>
-</ul>
-
-<h2>Before you start</h2>
-<div class="note">
-<p><strong>Few agents can subscribe to MCP Events yet.</strong> Events became an official MCP extension, still in beta, on 19 November 2026. Most MCP clients don't support it, and the ones that do are experimental, need a setting turned on, or work only in some places. The agents below were each tried with this server. Others, such as LobeHub, Hermes Agent, OpenClaw and Postman, are reported to support Events but weren't tried here; <a href="https://mcpclients.dev/?f=events#board">mcpclients.dev</a> tracks which clients do.</p>
-</div>
-<ul>
-<li><strong>Feed text is written by whoever publishes the feed.</strong> It reaches your agent as data, but it can still try to steer the agent (prompt injection), and the agent may act on it while you're away, with your permissions. Watch feeds you trust.</li>
-<li>Feeds are read once a minute. After a server restart, items can arrive up to 15 minutes late; they're lost only if the feed has dropped them by then.</li>
-</ul>
-
-<h2>Claude Code</h2>
-<p>Claude Code's terminal CLI subscribes by push. Its <a href="https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server">MCP events</a> support is in public beta and needs:</p>
-<ul>
-<li>Claude Code v2.1.345 or later, signed in with claude.ai on a Pro, Max or Ultra plan;</li>
-<li>a local, interactive terminal session, with Code Mode off and a model that supports auto mode.</li>
-</ul>
-<p>Add the server:</p>
-<pre>claude mcp add --transport http rss2mcp ${url}</pre>
-<p>Start Claude Code with events turned on:</p>
-<pre>CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude</pre>
-<p>Then ask for a watch, and approve the permission prompt:</p>
-<pre>${rss.html_escape(prompt)}</pre>
-<p class="muted">The subscription lives in the session: exiting, <code>/clear</code> or <code>/resume</code> ends it, and Claude stops responding to events after 20 responses without a message from you. Stop one with <code>/tasks</code>.</p>
-
-<h2>ChatGPT</h2>
-<p>ChatGPT subscribes by webhook. Turn on developer mode, add a custom MCP server (connector) at:</p>
-<pre>${url}</pre>
-<p>with <strong>No Authentication</strong>. Then ask for a watch in a <a href="https://learn.chatgpt.com/docs/dots">Dot</a>:</p>
-<pre>${rss.html_escape(prompt)}</pre>
-<p class="muted">Ask in Dot. A watch set up from a Work chat subscribes and receives every item, but as of 23 November 2026 posted no message in the chat, with this server and others. See OpenAI's <a href="https://developers.openai.com/plugins/build/mcp-events">MCP Events</a> page for where it's available.</p>
-
-<h2>opencode</h2>
-<p><a href="https://opencode.ai/">opencode</a> v2 (the <code>@opencode/cli</code> package; 1.x has no events) subscribes by push and runs an <em>automation</em> for each item, in its background service, even with no terminal open. Add the server, from your project's directory:</p>
-<pre>opencode mcp add rss2mcp --url ${url}</pre>
-<p>Then ask for a watch:</p>
-<pre>Use rss2mcp to watch https://hnrss.org/newest. Each time items arrive, append each item's title and link as a line to items.md.</pre>
-<p class="muted">opencode makes the automation with its <code>automation_create</code> tool; list, pause or delete automations with <code>/automation</code>. Check what it stored: the model writes the configuration. An automation keeps running, using your model and permissions, until you remove it. If items stop arriving, <code>opencode service restart</code>: in one try, the first items were acted on only after a restart.</p>
-
-<h2>More</h2>
-<ul>
-<li>Source and full documentation: <a href="https://github.com/jamesward/rss2mcp">github.com/jamesward/rss2mcp</a></li>
-<li>How reading feeds is going: <a href="${url}health">/health</a></li>
-</ul>
-</body>
-</html>
-"""
+    html.render_page(rss.HomePage { base: url, prompt }).into_str()
 }

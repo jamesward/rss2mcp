@@ -311,5 +311,11 @@ test "rss2mcp: the page's URL comes from a plain host name, and its text is esca
     for bad in ["", "a b", "x\"onload=\"y", "evil.com/path", "évil.com"] {
         assert rss.base_url(bad, "") == "https://rss2mcp.jamesward.dev/"
     }
-    assert rss.html_escape("<a href=\"x\">'&'</a>") == "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+}
+
+test "rss2mcp: the templated page is the page v56 served, byte for byte" {
+    provide { std.sys.Host } {
+        let before = std.sys.Fs.read_text("fixtures/home-v56.html")?
+        assert rss.home_page("https://rss2mcp.jamesward.dev/") == before
+    }
 }

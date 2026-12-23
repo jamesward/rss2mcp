@@ -21,6 +21,11 @@ Package {
             source: .Git { url: "https://github.com/jamesward/blood-fetch", branch: "main" },
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler],
         }
+        Dep {
+            name: "html",
+            source: .Git { url: "https://github.com/jamesward/blood-html", branch: "main" },
+            caps: [],
+        }
     ]
     test_deps: [
         Dep {
