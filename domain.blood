@@ -81,7 +81,7 @@ pub fn rss.shorten(text: str, max: u64) -> str {
     text.clone()
 }
 
-/// The subscription arguments of `feed.item.published`.
+/// Subscribe to the new items of one RSS or Atom feed
 @derive(std.Json, mcp.JsonSchema)
 pub struct rss.FeedSubscription {
     /// The feed's http or https URL
