@@ -6,7 +6,7 @@ This is a Blood package (`package.blood` + `.blood` files, namespace `rss`). Run
 
 ## Build, Test & Dev Workflow
 
-- `blood check`, `blood lint` and `blood test` after every edit; all three stay clean before a commit.
+- `blood check`, `blood lint` and `blood test` after every edit; all three stay clean before a commit. `blood-lint.json` allows `unwired_export`: Blood 0.0.19's lint reports the fetched `mcp` package's public API, which this program doesn't all use, as warnings of its own (anomalyco/blood#390, #1572).
 - `blood build rss.main -o bin/rss` builds the executable; `PORT=18080 bin/rss` serves it, and an `initialize` or `server/discover` POSTed to `http://localhost:18080/` smoke-tests it.
 - Dependencies: `mcp` (blood-mcp) from Git, pinned by `package.lock`. After a change there is committed, run `blood pkg update mcp` here.
 - Tests need no network: `feeds_tests.blood` and `server_tests.blood` serve feeds from an in-process HTTP server (with `allow_private: true`, since the production check refuses localhost), and `server_tests.blood` runs the whole server over loopback with blood-mcp's client. `interop_tests.blood` runs the TypeScript SDK's Events client against it in Docker (poll, push and webhook) and returns early without a daemon.
