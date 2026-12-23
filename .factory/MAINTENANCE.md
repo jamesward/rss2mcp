@@ -77,48 +77,17 @@ the owner is a `needs-human` PR or issue, which the factory's daily digest lists
    one by name (for example `select:mcp__sbta__get_latest_version`). Use them for
    the rest of the run, and fall back to the build tool's launcher and `curl` only when they are
    unavailable. Say which one you used.
-1. Update the Skills dependency, `com.jamesward:skills`, to its latest release. Where it's pinned:
-   - sbt: `"com.jamesward" % "skills" % "<version>" % Skills` in `build.sbt`
-   - Maven: a dependency of the `com.skillsjars:maven-plugin` plugin in `pom.xml`
-   - Gradle: `skill("com.jamesward:skills:<version>")` in `build.gradle.kts` or `gradle/libs.versions.toml`
-
-   Some projects also pin it in an `example/` build. List every pin with:
+1. Get the Skills. This repo has no `com.jamesward:skills` dependency (see
+   `AGENTS.md`), so read the published Skills from their repository:
 
    ```bash
-   grep -rnE 'com\.jamesward.{0,20}skills|<artifactId>skills</artifactId>' --include='*.sbt' --include=pom.xml --include='*.gradle' --include='*.gradle.kts' --include='*.toml' . | grep -v -e /target/ -e /build/ -e /src/sbt-test/
+   git clone -q --depth 1 https://github.com/jamesward/skills /tmp/jamesward-skills || git -C /tmp/jamesward-skills pull -q
    ```
 
-   Get the latest release with `get_latest_version` (`groupId: "com.jamesward"`, `artifactId: "skills"`). Without
-   MCP, ask Maven Central itself, not a mirror (mirrors lag new releases):
-
-   ```bash
-   curl -fsS --retry 5 --retry-delay 10 --retry-all-errors https://repo.maven.apache.org/maven2/com/jamesward/skills/maven-metadata.xml | sed -n 's:.*<release>\(.*\)</release>.*:\1:p'
-   ```
-
-   Maven Central can rate-limit cloud sessions (HTTP 429); the retries cover that. Set every pin
-   to the version it prints.
-2. Extract the Skills to `.kiro/skills/`:
-   - sbt: `extractSkillsJars` through the `sbta` server's `sbt-task` tool, or
-     `./sbta extractSkillsJars`. Run `reload` first after editing the pin, or it extracts the old
-     version; check the version in its output. If a call reports a lost connection, run it again.
-   - Maven: `./mvnw -q skillsjars:extract`
-   - Gradle: `./gradlew extractSkillsJars`
-
-   `.kiro/skills/` is gitignored, so it doesn't exist until this runs. If the build can't download
-   artifacts, quote the exact error; don't guess at a cause such as a rate limit. An HTTP 429 is
-   often transient: run the same command again up to 3 times, about 30 seconds apart (in Claude
-   Code, where `sleep` is blocked, wait with the Monitor tool as the routine's step 7 describes), and
-   apply the rules below only if it still fails. Say in the report how many attempts it took. A "Not found" for a
-   version released in the last day means it hasn't reached every mirror yet: pin the newest version
-   that does resolve, continue, and say so in the report. An HTTP 429 from Maven Central
-   for a version released in the last day usually means the same thing: the mirror doesn't have it
-   yet, so the build fell back to Maven Central (check with `curl -s -o /dev/null -w '%{http_code}'
-   https://maven-central.storage-download.googleapis.com/maven2/<path>`; 404 means not mirrored). Pin
-   the newest version the mirror has and continue, unless the repo's code already needs the unmirrored version (the build at the default branch pins it and fails to compile against the older one): then the bump can't be validated, so follow the stop rule at the top and report which artifact was missing. For any other download error (for example a 429
-   for an older artifact, or a proxy 403), stop and report it instead of changing resolvers.
-3. Read `.kiro/skills/*zen-of-maintenance*/SKILL.md` and follow its "Maintenance Routine" section, using
+   If it fails, quote the exact error and stop.
+2. Read `/tmp/jamesward-skills/skills/zen-of-maintenance/SKILL.md` and follow its "Maintenance Routine" section, using
    `AGENTS.md` for this project's commands and documented exceptions. Also read
-   `.kiro/skills/*zen-of-projects*/SKILL.md`: it holds the conventions the routine applies. While an
-   unreleased version of a Skill is being tested, `.factory/skills/<skill>/SKILL.md` exists (for
-   example `.factory/skills/zen-of-maintenance/SKILL.md`). Read that file instead of the extracted
-   one, and don't delete it.
+   `/tmp/jamesward-skills/skills/zen-of-projects/SKILL.md`: it holds the conventions the routine applies.
+   Skip any step about the Skills dependency or extracting Skills. While an unreleased version of a
+   Skill is being tested, `.factory/skills/<skill>/SKILL.md` exists (for example
+   `.factory/skills/zen-of-maintenance/SKILL.md`). Read that file instead, and don't delete it.

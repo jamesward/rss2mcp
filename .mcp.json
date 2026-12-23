@@ -7,6 +7,10 @@
     "rss2mcp": {
       "type": "http",
       "url": "https://rss2mcp.jamesward.dev/"
+    },
+    "skills": {
+      "type": "http",
+      "url": "https://www.skillsjars.com/mcp?skill=com.jamesward:skills&skill=com.skillsjars:anomalyco__blood__blood:0.0.20"
     }
   }
 }
