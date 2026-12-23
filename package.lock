@@ -37,8 +37,8 @@ Lock {
       url: "file:///home/jw/projects/blood-mcp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "ecc2102e66ebf92e4e81c75ef1b000663ab1b937"
-      hash: "blake3:1c371f1dfb8c55701100cbd220506b8cc4000db354350f885a01fe54ae303263"
+      commit: "dd641c51bd8069cd677f10b2f1b62933295e576e"
+      hash: "blake3:7f87880d424beadb26ca37f4af5178f372d897ab91bd1791a39b5c91b0ab25ef"
       deps: ["http", "http.tls", "jose", "yaml"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }

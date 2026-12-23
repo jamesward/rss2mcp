@@ -88,6 +88,7 @@ pub fn rss.scan_entries(doc: Vec<u8>) -> Vec<rss.RawEntry> fails { rss.ParseFail
         match token.kind {
             .StartTag | .EmptyTag => {
                 let name = std.text.from_utf8_lossy(token.local(buf)).lower()
+                let key = rss.field_key(std.text.from_utf8_lossy(token.prefix(buf)).lower(), name)
                 let empty = token.kind is .EmptyTag
                 if root.is_empty() {
                     root = name.clone()
@@ -101,18 +102,18 @@ pub fn rss.scan_entries(doc: Vec<u8>) -> Vec<rss.RawEntry> fails { rss.ParseFail
                     let e = entry.clone() ?? rss.RawEntry {}
                     if field.is_empty() && depth == entry_depth + 1 {
                         // A child of the entry.
-                        if name == "link" && token.attr(buf, "href") is .Some(href) {
+                        if key == "link" && token.attr(buf, "href") is .Some(href) {
                             let rel = match token.attr(buf, "rel") {
                                 .Some(r) => r.value(buf),
                                 .None => "alternate",
                             }
                             if rel == "alternate" && e.atom_link.is_empty() { e.atom_link = href.value(buf).trim() }
-                        } else if name == "category" && token.attr(buf, "term") is .Some(term) {
+                        } else if key == "category" && token.attr(buf, "term") is .Some(term) {
                             e.categories.push(term.value(buf).trim())
                         }
                         entry = .Some(e)
                         if !empty {
-                            field = name.clone()
+                            field = key.clone()
                             field_depth = depth
                             field_kind = match token.attr(buf, "type") {
                                 .Some(t) => t.value(buf).lower(),
@@ -163,6 +164,14 @@ pub fn rss.scan_entries(doc: Vec<u8>) -> Vec<rss.RawEntry> fails { rss.ParseFail
     out
 }
 
+/// The name an entry's child is known by: its local name in the feed's own namespace (no prefix,
+/// or `atom:`/`rss:`), else `prefix:local`, so that `media:content` isn't taken for the item's
+/// content and `content:encoded` and the Dublin Core fields are told apart.
+pub fn rss.field_key(prefix: str, local: str) -> str {
+    if prefix.is_empty() || prefix == "atom" || prefix == "rss" { return local.clone() }
+    "${prefix}:${local}"
+}
+
 /// `e` with child `name` (of content type `kind`) read as `value`.
 priv fn rss.set_field(e: rss.RawEntry, name: str, kind: str, value: str) -> rss.RawEntry {
     let v = value.trim()
@@ -172,11 +181,11 @@ priv fn rss.set_field(e: rss.RawEntry, name: str, kind: str, value: str) -> rss.
         "link" => if out.link.is_empty() { out.link = v },
         "guid" | "id" => out.id = v,
         "pubdate" | "published" | "issued" => out.published = v,
-        "updated" | "date" | "modified" => out.updated = v,
-        "author" | "creator" => if out.author.is_empty() { out.author = v },
-        "category" | "subject" => if !v.is_empty() { out.categories.push(v) },
+        "updated" | "dc:date" | "modified" => out.updated = v,
+        "author" | "dc:creator" => if out.author.is_empty() { out.author = v },
+        "category" | "dc:subject" => if !v.is_empty() { out.categories.push(v) },
         "description" | "summary" => out.summary = v,
-        "encoded" | "content" => if !v.is_empty() { out.content.push(v) },
+        "content:encoded" | "content" => if !v.is_empty() { out.content.push(v) },
         _ => (),
     }
     let _ = kind

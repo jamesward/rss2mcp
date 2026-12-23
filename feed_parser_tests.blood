@@ -176,6 +176,8 @@ test "html: text, entities and whitespace" {
     assert rss.html_text("<!-- hidden -->x <a href=\"y>z\">link</a>") == "x link"
     assert rss.html_text("no tags,\n\n  just   text") == "no tags, just text"
     assert rss.html_text("AT&T and a & b") == "AT&T and a & b"
+    assert rss.html_text("a\u{a0}\u{a0} b") == "a b"
+    assert rss.html_text("<p>run:</p><pre>tail -f x | grep y\n  z</pre> <p>then</p>") == "run: tail -f x | grep y\n  z then"
 }
 
 test "domain: feed URLs, event ids and shortening" {
@@ -195,4 +197,18 @@ test "domain: feed URLs, event ids and shortening" {
     for _ in 0..10_000 { long.push("a") }
     let item = rss.FeedItem { id: "x", published: 0, summary: .Some(long) }
     assert (rss.item_published(FEED_URL, item).summary ?? "").len() == 1_999 + 3
+}
+
+test "feed parser: media and other namespaces' elements aren't the item's own" {
+    let feed = """
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel><item><guid>g</guid><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate>
+<content:encoded>Body</content:encoded>
+<media:content url="https://example.com/a.jpg"><media:description>A caption</media:description></media:content>
+<media:category>photos</media:category>
+</item></channel></rss>
+"""
+    let items = parse(feed)?
+    assert items[0].content == .Some("Body")
+    assert items[0].categories.is_empty()
 }

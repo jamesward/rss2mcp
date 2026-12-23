@@ -181,3 +181,63 @@ priv fn rss.health_http(port: u16) -> str needs { std.sys.Net } {
     let split = (try text.find("\r\n\r\n")).ok() ?? return ""
     text[split + 4..text.len()].clone()
 }
+
+/// POSTs `body` to `/` on `port` with `headers`; answers the status and body.
+priv fn post_root(port: u16, headers: str, body: str) -> (u16, str) needs { std.sys.Net } {
+    let got = try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        let req = "POST / HTTP/1.1\r\nHost: rss2mcp.example.dev\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n${headers}Content-Length: ${body.len()}\r\nConnection: close\r\n\r\n${body}"
+        std.sys.Net.send(fd, std.bytes.of_str(req).view_of())?
+        let out = std.bytes.Bytes.new()
+        while std.sys.Net.recv_upto(fd, mut out, 65536)? > 0 {}
+        std.text.from_utf8_lossy(out.view_of())
+    }
+    let text = got.ok() ?? ""
+    let split = (try text.find("\r\n\r\n")).ok() ?? return (0, "")
+    let status = (try std.num.parse_u64(text[9..12])).ok() ?? 0
+    (status.to_u16(), text[split + 4..text.len()].clone())
+}
+
+priv fn session_header(port: u16, agent: str) -> str needs { std.sys.Net } {
+    let got = try {
+        let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"probe\",\"version\":\"1\"}}}"
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        let req = "POST / HTTP/1.1\r\nHost: rss2mcp.example.dev\r\nUser-Agent: ${agent}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n${body}"
+        std.sys.Net.send(fd, std.bytes.of_str(req).view_of())?
+        let out = std.bytes.Bytes.new()
+        while std.sys.Net.recv_upto(fd, mut out, 65536)? > 0 {}
+        std.text.from_utf8_lossy(out.view_of())
+    }
+    let text = got.ok() ?? ""
+    for line in text.lines() {
+        if line.lower().starts_with("mcp-session-id:") { return line[15..line.len()].trim() }
+    }
+    ""
+}
+
+test "rss2mcp: ChatGPT (openai-mcp) gets its dialect on a 2025 session; others don't" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()), rss.Routes } {
+        let listener = mcp.listen_local(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let list = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"events/list\",\"params\":{}}"
+        let (chatgpt, other) = scope {
+            let server = fork {
+                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None } {
+                    mcp.serve_http_with(rss.server(), rss.http_config(), .None, listener)
+                }
+            }
+            defer std.tasks.Task.cancel(move server)
+            let a = session_header(port, "openai-mcp/1.0.0")
+            let b = session_header(port, "claude-code/2.1")
+            (post_root(port, "Mcp-Session-Id: ${a}\r\nMCP-Protocol-Version: 2025-11-25\r\n", list), post_root(port, "Mcp-Session-Id: ${b}\r\nMCP-Protocol-Version: 2025-11-25\r\n", list))
+        }
+        assert chatgpt.0 == 200
+        let r = std.json.Value.parse(chatgpt.1)?.get("result")?.get("events")?.at(0)?
+        assert r.get("name")?.as_str() == .Some(rss.EVENT_NAME)
+        assert r.get("delivery")?.encode() == "[\"webhook\"]"
+        assert other.1.contains("\"code\":-32601")
+    }
+}
