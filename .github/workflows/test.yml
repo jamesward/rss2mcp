@@ -7,16 +7,30 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BLOOD_VERSION: 0.0.19
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-    - uses: actions/setup-java@v6
-      with:
-        distribution: 'temurin'
-        java-version: 25
-        cache: 'sbt'
+      # Blood compiles through Clang and links with lld. The TLS 1.2 fallback runs curl.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld curl
 
-    - run: ./sbta "Test / compile; testFull; stage"
+      - name: Install Blood
+        run: |
+          curl -fsSLo install.sh "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh"
+          sh install.sh --version "$BLOOD_VERSION"
+          rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - run: blood --version
+      # Fetch the dependencies `package.lock` pins.
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      # The interop test uses the runner's Docker daemon.
+      - run: blood test
+      - run: blood build rss.main -o bin/rss

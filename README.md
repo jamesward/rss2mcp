@@ -1,7 +1,7 @@
 rss2mcp
 -------
 
-An MCP server that turns RSS and Atom feeds into [MCP Events](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md) (`io.modelcontextprotocol/events`, SEP-3415). An agent subscribes to a feed, optionally with keywords, and gets an event for each new item. Built on [zio-http-mcp](https://github.com/jamesward/zio-http-mcp). The MCP endpoint is the server's root, `/`.
+An MCP server that turns RSS and Atom feeds into [MCP Events](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md) (`io.modelcontextprotocol/events`, SEP-3415). An agent subscribes to a feed, optionally with keywords, and gets an event for each new item. Written in [Blood](https://github.com/anomalyco/blood) on [blood-mcp](https://github.com/jamesward/blood-mcp). The MCP endpoint is the server's root, `/`.
 
 ## Event type: `feed.item.published`
 
@@ -14,7 +14,7 @@ Subscription arguments (`inputSchema`):
 
 Each event's `data` (`payloadSchema`) holds the item's `feedUrl`, `itemId`, `title`, `link`, `published`, `author`, `categories` and a plain-text `summary` shortened to 2,000 characters, so a delivery stays far below the 256 KiB limit. The item's id (`itemId`) is its RSS `guid` or Atom `id`, otherwise its link. The event id is derived from it, `item_` and 32 hex characters of its SHA-256, so it's stable and can be the `webhook-id` header, which ChatGPT wants equal to the event id.
 
-Delivery is by poll (`events/poll`), push (`events/stream`) and webhook (`events/subscribe`). Webhook subscriptions are anonymous and last at most 15 minutes between refreshes. The server runs zio-http-mcp's `KnownClients` compatibility: ChatGPT gets the draft dialect it implements (`capabilities.events`, the events methods on a 2025 session, `-32015` for a callback error, webhook delivery alone in `events/list`), chosen by its `openai-mcp` client name, and clients that don't declare the extension get the event id as `webhook-id`; zio-http-mcp's README has the details. Claude Code subscribes by push (`events/stream`), not by webhook: see [Using it from Claude Code](#using-it-from-claude-code). In ChatGPT, set up a watch in Dot: see [Using it from ChatGPT](#using-it-from-chatgpt). The server reads a subscribed feed once a minute (`Main.PollInterval`), and subscriptions to the same feed share one fetch, so an event is at most about a minute behind the feed.
+Delivery is by poll (`events/poll`), push (`events/stream`) and webhook (`events/subscribe`). Webhook subscriptions are anonymous and last at most 15 minutes between refreshes. The server runs blood-mcp's `KnownClients` compatibility: ChatGPT gets the draft dialect it implements (`capabilities.events`, the events methods on a 2025 session, `-32015` for a callback error, webhook delivery alone in `events/list`), chosen by its `openai-mcp` client name, and clients that don't declare the extension get the event id as `webhook-id`; blood-mcp's README has the details. Claude Code subscribes by push (`events/stream`), not by webhook: see [Using it from Claude Code](#using-it-from-claude-code). In ChatGPT, set up a watch in Dot: see [Using it from ChatGPT](#using-it-from-chatgpt). The server reads a subscribed feed once a minute (`Main.PollInterval`), and subscriptions to the same feed share one fetch, so an event is at most about a minute behind the feed.
 
 The cursor is the publish time, in epoch milliseconds, of the newest item a subscription has passed, matched or not. A client can persist it and resume from it after a restart. That has consequences:
 
@@ -38,7 +38,9 @@ Once subscribed (a request with a cursor), a failure that may pass (an unreachab
 
 ## Fetching
 
-Each feed is fetched at most once a minute, whatever its number of subscriptions, and only while it has one: a subscription that ends, or isn't refreshed, stops its checks. A fetch gives up after 20 seconds (16 to connect), and keeps its connection open for 90 seconds, so a feed polled every minute reuses it rather than connecting again. A feed that fails isn't fetched again for 30 seconds, doubled for each failure in a row up to 15 minutes, and a fetch that succeeds starts over; meanwhile its checks and new subscriptions get the last error. Items published while a feed was failing are delivered by the first fetch that succeeds, as long as the feed still lists them. A webhook subscription whose callback endpoint doesn't echo the verification challenge is refused with `-32027` (`-32015` for ChatGPT).
+Each feed is fetched at most once a minute, whatever its number of subscriptions, and only while it has one: a subscription that ends, or isn't refreshed, stops its checks. Readers asking while a fetch is under way share it. A fetch gives up after 20 seconds (16 to connect), redirects included (at most 5). A feed that fails isn't fetched again for 30 seconds, doubled for each failure in a row up to 15 minutes, and a fetch that succeeds starts over; meanwhile its checks and new subscriptions get the last error. Items published while a feed was failing are delivered by the first fetch that succeeds, as long as the feed still lists them. A webhook subscription whose callback endpoint doesn't echo the verification challenge is refused with `-32027` (`-32015` for ChatGPT).
+
+Blood's TLS speaks TLS 1.3 alone. A feed host that speaks only TLS 1.2 (hnrss.org is one) is fetched with `curl` instead: the host is resolved first, every address it has must be public, and curl connects to the address checked (`--resolve`), follows no redirect, and stops at the same size and time limits. A host found to need it goes to curl at once from then on.
 
 ## Using it from Claude Code
 
@@ -81,13 +83,13 @@ In the server's logs, Dot subscribes with the User-Agent `openai-mcp/1.0.0` and 
 ## Untrusted input
 
 - Feed text comes from whoever publishes the feed. It reaches the agent as data, and the event and tool descriptions say to treat it as data, but that doesn't stop a prompt injection. Agents should act on it with that in mind.
-- HTML in feed text is reduced to plain text (jsoup). A `DOCTYPE` is allowed, as RSS 0.91 feeds declare one, but Rome turns off external entities and external DTDs and expands no entity, so an XML external entity reads nothing.
-- The server only fetches `http` and `https` URLs without credentials. It refuses hosts that resolve to loopback, private, link-local (including cloud metadata endpoints), CGNAT or multicast addresses, and checks again on every redirect (at most 5). A DNS answer that changes between the check and the connection isn't caught.
-- Each client (by IP) may read at most 60 feeds that aren't cached per 10 minutes, by `get_item` or an events subscribe, poll or stream; more get HTTP `429`. Feeds already cached don't count. Scanner probes (`/.env`, `*.php`) get a `404` and block the client for 10 minutes ([zio-http-guard](https://github.com/jamesward/zio-http-guard)).
-- A feed body is limited to 5 MiB and a fetch to 30 seconds. A feed's TLS certificate and host name are checked against the JDK's trust store (zio-http's default client accepts any certificate).
+- HTML in feed text is reduced to plain text: tags, comments, scripts and styles dropped, entities decoded. Feeds are read with Blood's `pkg/xml`, which never loads a DTD or an external entity: a `DOCTYPE` is allowed, as RSS 0.91 feeds declare one, and an entity it declares stays literal, so an XML external entity reads nothing.
+- The server only fetches `http` and `https` URLs without credentials. It refuses hosts that resolve to loopback, private, link-local (including cloud metadata endpoints), CGNAT, multicast or other non-global addresses (RFC 6890), on every redirect too (at most 5). The check is made on the address connected to, so a DNS answer that changes between a check and the connection is caught.
+- A feed body is limited to 5 MiB and a fetch to 20 seconds. A feed's TLS certificate and host name are checked against the system's trust store.
 
 ## Not implemented yet
 
+- **A guard.** The Scala version ran [zio-http-guard](https://github.com/jamesward/zio-http-guard) in front of every route: at most 60 uncached feed reads per client IP per 10 minutes, and scanner probes (`/.env`, `*.php`) blocked. This version has neither yet.
 - **Durable webhook subscriptions.** They are kept in memory, so a restart loses them until each client's next refresh (at most 15 minutes) resubscribes it from its cursor. Run one instance: a second would deliver a refreshed subscription twice.
 - **Items without dates.** A feed whose items have no dates (RSS 0.91, and some RSS 2.0) can't be followed, because the cursor is a publish time.
 - **Claude Code channels** (`claude/channel`, `notifications/claude/channel`).
@@ -97,12 +99,12 @@ In the server's logs, Dot subscribes with the User-Agent `openai-mcp/1.0.0` and 
 ## Running
 
 ```bash
-./sbta run                 # serves http://localhost:8080/ (set PORT to change it)
-./sbta "~runReload"        # restarts on source changes
+blood run rss.main                 # serves http://localhost:8080/ (set PORT to change it)
+blood build rss.main -o bin/rss    # the executable the Heroku buildpack builds
 ```
 
 `GET /health` always answers `200` with JSON: each feed read in the last hour (its URL without the query), its live webhook subscriptions, and how reading it has gone since the server started (requests, HTTP fetches, failures, failures in a row, a backoff in progress, the last fetch's time, duration and error, and the items it found). It shows no callback URLs or subscription arguments.
 
-Logs are JSON, one object per line. `LOG_LEVEL=DEBUG` adds every feed check and each HTTP hop of a feed fetch; [AGENTS.md](AGENTS.md) lists what is logged.
+Logs are JSON, one object per line on standard output. `LOG_LEVEL=DEBUG` adds every feed check and each HTTP hop of a feed fetch; [AGENTS.md](AGENTS.md) lists what is logged.
 
 See [AGENTS.md](AGENTS.md) for the build, tests and validation.
