@@ -6,21 +6,7 @@ pub const rss.VERSION: str = "0.1.0"
 
 /// The feed URL `text`, checked: absolute `http` or `https`, with a host and no credentials.
 pub fn rss.feed_url(text: str) -> str fails { rss.FeedError } {
-    let t = text.trim()
-    let lower = t.lower()
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) { fail rss.FeedError.Invalid { url: t.clone(), reason: "a feed URL must be http or https" } }
-    let parsed = (try http.parse_url(t)).ok() ?? fail rss.FeedError.Invalid { url: t.clone(), reason: "not a URL" }
-    let _ = parsed
-    let rest = t[(try t.find("://")).ok().map { move i => i + 3 } ?? 0..t.len()].clone()
-    let end = (try rest.find("/")).ok() ?? rest.len()
-    let authority = rest[0..end].clone()
-    if authority.contains("@") { fail rss.FeedError.Invalid { url: t.clone(), reason: "a feed URL can't carry credentials" } }
-    if mcp.host_of_authority(authority).is_empty() { fail rss.FeedError.Invalid { url: t.clone(), reason: "a feed URL needs a host" } }
-    for i in 0..t.len() {
-        let b = t.byte(i)
-        if b <= 0x20 || b >= 0x7f { fail rss.FeedError.Invalid { url: t.clone(), reason: "not a URL" } }
-    }
-    t.clone()
+    fetch.check_url(text) catch { e => fail rss.feed_error(e) }
 }
 
 /// The URL as `/health` shows it: without its query, which can carry a token.

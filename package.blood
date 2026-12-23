@@ -11,7 +11,16 @@ Package {
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "xml", source: .Blood }
+        Dep {
+            name: "feed",
+            source: .Git { url: "https://github.com/jamesward/blood-feed", branch: "main" },
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler],
+        }
+        Dep {
+            name: "fetch",
+            source: .Git { url: "https://github.com/jamesward/blood-fetch", branch: "main" },
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler],
+        }
     ]
     test_deps: [
         Dep {

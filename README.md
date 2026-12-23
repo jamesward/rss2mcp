@@ -40,7 +40,7 @@ Once subscribed (a request with a cursor), a failure that may pass (an unreachab
 
 Each feed is fetched at most once a minute, whatever its number of subscriptions, and only while it has one: a subscription that ends, or isn't refreshed, stops its checks. Readers asking while a fetch is under way share it. A fetch gives up after 20 seconds (16 to connect), redirects included (at most 5). A feed that fails isn't fetched again for 30 seconds, doubled for each failure in a row up to 15 minutes, and a fetch that succeeds starts over; meanwhile its checks and new subscriptions get the last error. Items published while a feed was failing are delivered by the first fetch that succeeds, as long as the feed still lists them. A webhook subscription whose callback endpoint doesn't echo the verification challenge is refused with `-32027` (`-32015` for ChatGPT).
 
-Blood's TLS speaks TLS 1.3 alone. A feed host that speaks only TLS 1.2 (hnrss.org is one) is fetched with `curl` instead: the host is resolved first, every address it has must be public, and curl connects to the address checked (`--resolve`), follows no redirect, and stops at the same size and time limits. A host found to need it goes to curl at once from then on.
+Blood's TLS speaks TLS 1.3 alone. A feed host that speaks only TLS 1.2 (hnrss.org is one) is fetched with `curl` instead: the host is resolved first, every address it has must be public, and curl connects to the address checked (`--resolve`), follows no redirect, and stops at the same size and time limits. A host found to need it goes to curl at once from then on. Fetching, these checks and the fallback are [blood-fetch](https://github.com/jamesward/blood-fetch)'s.
 
 ## Using it from Claude Code
 
@@ -83,7 +83,7 @@ In the server's logs, Dot subscribes with the User-Agent `openai-mcp/1.0.0` and 
 ## Untrusted input
 
 - Feed text comes from whoever publishes the feed. It reaches the agent as data, and the event and tool descriptions say to treat it as data, but that doesn't stop a prompt injection. Agents should act on it with that in mind.
-- HTML in feed text is reduced to plain text: tags, comments, scripts and styles dropped, entities decoded. Feeds are read with Blood's `pkg/xml`, which never loads a DTD or an external entity: a `DOCTYPE` is allowed, as RSS 0.91 feeds declare one, and an entity it declares stays literal, so an XML external entity reads nothing.
+- HTML in feed text is reduced to plain text, as jsoup's `text()` reads it: tags, comments, scripts and styles dropped, entities decoded ([blood-html](https://github.com/jamesward/blood-html)). Feeds are read by [blood-feed](https://github.com/jamesward/blood-feed), checked against Rome, on Blood's `pkg/xml`, which never loads a DTD or an external entity: a `DOCTYPE` is allowed, as RSS 0.91 feeds declare one, and a reference to an entity a DTD would declare stands for nothing, so an XML external entity reads nothing.
 - The server only fetches `http` and `https` URLs without credentials. It refuses hosts that resolve to loopback, private, link-local (including cloud metadata endpoints), CGNAT, multicast or other non-global addresses (RFC 6890), on every redirect too (at most 5). The check is made on the address connected to, so a DNS answer that changes between a check and the connection is caught.
 - A feed body is limited to 5 MiB and a fetch to 20 seconds. A feed's TLS certificate and host name are checked against the system's trust store.
 

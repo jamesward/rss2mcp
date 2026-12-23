@@ -8,15 +8,15 @@ This is a Blood package (`package.blood` + `.blood` files, namespace `rss`). Run
 
 - `blood check`, `blood lint` and `blood test` after every edit; all three stay clean before a commit. `blood-lint.json` allows `unwired_export`: Blood 0.0.19's lint reports the fetched `mcp` package's public API, which this program doesn't all use, as warnings of its own (anomalyco/blood#390, #1572).
 - `blood build rss.main -o bin/rss` builds the executable; `PORT=18080 bin/rss` serves it, and an `initialize` or `server/discover` POSTed to `http://localhost:18080/` smoke-tests it.
-- Dependencies: `mcp` (blood-mcp) from Git, pinned by `package.lock`. After a change there is committed, run `blood pkg update mcp` here.
+- Dependencies from Git, pinned by `package.lock`: `mcp` (blood-mcp), `feed` (blood-feed, RSS and Atom, which brings blood-html) and `fetch` (blood-fetch, SSRF checks, limits and the curl fallback for TLS 1.2). After a change in one is pushed, run `blood pkg update <name>` here. Fix parsing or fetching bugs in those libraries, with a test there, not here.
 - Tests need no network: `feeds_tests.blood` and `server_tests.blood` serve feeds from an in-process HTTP server (with `allow_private: true`, since the production check refuses localhost), and `server_tests.blood` runs the whole server over loopback with blood-mcp's client. `interop_tests.blood` runs the TypeScript SDK's Events client against it in Docker (poll, push and webhook) and returns early without a daemon.
 
 | File | What |
 |---|---|
 | `main.blood` | The program: settings and wiring |
 | `domain.blood` | Feed URLs, items, payloads, errors |
-| `dates.blood`, `html.blood`, `feed_parser.blood` | RSS and Atom reading: dates, HTML to text, the XML |
-| `feeds.blood` | Fetching, caching, backoff, the TLS 1.2 fallback through curl |
+| `feed_parser.blood` | A feed's items as rss2mcp uses them, from `feed.parse` |
+| `feeds.blood` | Fetching (with `fetch.get`), caching, backoff, the hosts that need TLS 1.2 |
 | `item_events.blood` | The `feed.item.published` event type |
 | `tools.blood` | `get_item` |
 | `health.blood` | `GET /health`, and the request log |
@@ -31,7 +31,7 @@ This is a Blood package (`package.blood` + `.blood` files, namespace `rss`). Run
 ## Production
 
 - Heroku app `rss2mcp`, served at `https://rss2mcp.jamesward.dev/`, one `web` dyno, with the buildpack `https://github.com/jamesward/buildpack-blood` (`Procfile`: `web: bin/rss`). Deploy with `git push https://git.heroku.com/rss2mcp.git main`. Config vars: `LOG_LEVEL` (optional). heroku-ops watches it (log drain, webhook, a probe of `GET /health`, which reports each feed's subscriptions and fetches; README) and fires the `rss2mcp maintenance` routine on an incident.
-- Logs are one JSON object per line on stdout (`rss.JsonLog`), with `timestamp`, `level`, `target`, `message` and the fields. `LOG_LEVEL` sets the floor (`INFO` when unset). At `INFO` the logs show each request's MCP headers (`Request received`, with `request_id` from `X-Request-ID`), each feed fetch, feed checks that find items, `get_item`, and from blood-mcp (target `mcp.webhooks`) every `events/subscribe` and `events/unsubscribe` and webhook POST. `DEBUG` adds every feed check and each HTTP hop of a fetch. Secrets are never logged, callback URLs are logged without their query, and a session id is logged as its first 8 characters.
+- Logs are one JSON object per line on stdout (`rss.JsonLog`), with `timestamp`, `level`, `target`, `message` and the fields. `LOG_LEVEL` sets the floor (`INFO` when unset). At `INFO` the logs show each request's MCP headers (`Request received`, with `request_id` from `X-Request-ID`), each feed fetch, feed checks that find items, `get_item`, and from blood-mcp (target `mcp.webhooks`) every `events/subscribe` and `events/unsubscribe` and webhook POST. `DEBUG` adds every feed check. `Feed fetched` has `curl: true` when a feed went through the TLS 1.2 fallback. Secrets are never logged, callback URLs are logged without their query, and a session id is logged as its first 8 characters.
 - The TLS 1.2 fallback needs `curl` on the dyno; the Heroku stack has it.
 
 ## Maintenance routine

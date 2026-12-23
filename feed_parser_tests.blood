@@ -53,7 +53,7 @@ priv fn parse(text: str) -> Result<Vec<rss.FeedItem>, rss.FeedError> {
     try rss.parse_feed(FEED_URL, std.bytes.of_str(text).view_of().to_vec())
 }
 
-priv fn ms(text: str) -> u64 { rss.parse_date(text) ?? 0 }
+priv fn ms(text: str) -> u64 { feed.parse_date(text) ?? 0 }
 
 test "feed parser: RSS items newest first, as plain text, without the undated ones" {
     let items = parse(RSS_FEED)?
@@ -150,34 +150,6 @@ test "feed parser: an ISO-8859-1 feed is read as such" {
     for b in std.bytes.of_str("</title><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate></item></channel></rss>").view_of() { head.push(b) }
     let items = try rss.parse_feed(FEED_URL, head)
     assert (items?)[0].title == .Some("Café")
-}
-
-test "dates: RFC 822 and RFC 3339, strict and sloppy" {
-    let base = ms("2026-01-01T00:00:00Z")
-    assert base == 1767225600000
-    assert ms("Thu, 01 Jan 2026 00:00:00 GMT") == base
-    assert ms("Thu, 1 Jan 2026 00:00:00 +0000") == base
-    assert ms("01 Jan 2026 00:00 GMT") == base
-    assert ms("Wed, 31 Dec 2025 19:00:00 EST") == base
-    assert ms("Thu, 01 Jan 26 00:00:00 GMT") == base
-    assert ms("Thu, 01 Jan 2026 01:00:00 +01:00") == base
-    assert ms("2026-01-01") == base
-    assert ms("2026-01-01T00:00:00") == base
-    assert ms("2026-01-01T00:00:00.250Z") == base + 250
-    assert ms("2025-12-31T16:00:00-08:00") == base
-    assert rss.parse_date("yesterday").is_none()
-    assert rss.parse_date("").is_none()
-}
-
-test "html: text, entities and whitespace" {
-    assert rss.html_text("<p>Hello <b>ZIO</b></p><p>again</p>") == "Hello ZIO again"
-    assert rss.html_text("a&nbsp;b &amp; c &#8212; &#x2014; &rsquo;") == "a b & c \u{2014} \u{2014} \u{2019}"
-    assert rss.html_text("<script>alert(1)</script>shown<style>p{}</style>") == "shown"
-    assert rss.html_text("<!-- hidden -->x <a href=\"y>z\">link</a>") == "x link"
-    assert rss.html_text("no tags,\n\n  just   text") == "no tags, just text"
-    assert rss.html_text("AT&T and a & b") == "AT&T and a & b"
-    assert rss.html_text("a\u{a0}\u{a0} b") == "a b"
-    assert rss.html_text("<p>run:</p><pre>tail -f x | grep y\n  z</pre> <p>then</p>") == "run: tail -f x | grep y\n  z then"
 }
 
 test "domain: feed URLs, event ids and shortening" {

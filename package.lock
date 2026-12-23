@@ -1,6 +1,34 @@
 Lock {
   deps: [
     LockedDep {
+      name: "feed"
+      url: "https://github.com/jamesward/blood-feed"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "14cb68bd2f49596897128a3726da2c7caae3a9e2"
+      hash: "blake3:e37298f8ddff766005da67194669a5ade31d070725e606fc3b3027e947979021"
+      deps: ["html", "http", "xml"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "fetch"
+      url: "https://github.com/jamesward/blood-fetch"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "49f0ca35bae9523985a7ea9ca4f27bead8081676"
+      hash: "blake3:53450aacc5dcb00e19a6f239ccf973a68b8d662c8739a3ebce9ecca79c8f61be"
+      deps: ["http", "http.tls"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "html"
+      url: "https://github.com/jamesward/blood-html"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "9f43716cef8f2fd6a763aa70ee9bedfd1f0e0015"
+      hash: "blake3:b17759da4a4d5d558504f6b02e8e8c283ce9cfd82e46ea492bd98d07b52968d5"
+    }
+    LockedDep {
       name: "http"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
