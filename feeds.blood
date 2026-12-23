@@ -18,10 +18,9 @@ pub struct rss.FeedsConfig {
     pub max_backoff_ms: u64 = 900_000
     /// Read feeds at loopback, private and other non-global addresses: for tests only.
     pub allow_private: bool = false
-    /// Blood's TLS speaks 1.3 alone. For a host that speaks only TLS 1.2 (hnrss.org does), fetch
-    /// the hop with `curl` instead, pinned to an address checked here (`--resolve`), without
-    /// redirects, and bounded in time and size like any fetch.
-    pub curl_fallback: bool = true
+    /// Blood's TLS speaks 1.3 alone. Speak TLS 1.2 to a host that refuses TLS 1.3 (hnrss.org
+    /// does), with blood-fetch's TLS 1.2 client, through the same checks and limits.
+    pub tls12_fallback: bool = true
 }
 
 /// The wait after `failures` failed fetches in a row.
@@ -74,7 +73,7 @@ priv struct FeedEntry {
 
 priv struct FeedsState {
     feeds: Map<str, FeedEntry> = Map.new()
-    /// Hosts found to speak only TLS 1.2: fetched with curl from the start.
+    /// Hosts found to speak only TLS 1.2: spoken to in TLS 1.2 from the start.
     tls12: Vec<str> = []
 }
 
@@ -90,7 +89,7 @@ priv enum FeedPlan {
 }
 
 /// Feeds over HTTP, cached in memory.
-pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } {
+pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
     let state: std.sync.Shared<std.sync.Mutex<FeedsState>> = std.sync.Shared.new_mutex<FeedsState>(FeedsState {})
 
     fn items(url: str) -> Vec<rss.FeedItem> fails { rss.FeedError } {
@@ -129,13 +128,20 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                 },
                 .Fetch => {
                     let started = mcp.wall_ms()
-                    let tls12 = std.sync.Shared.with_mutex(state) { mut s => s.tls12.clone() }
+                    let before = std.sync.Shared.with_mutex(state) { mut s => s.tls12.clone() }
+                    let tls12 = before.clone()
                     let got = try rss.fetch_feed(config, url, mut tls12)
                     let took = mcp.wall_ms() - started
                     let done = mcp.wall_ms()
+                    // What this fetch learned: hosts that need TLS 1.2, and hosts that no longer do.
+                    let gone: Vec<str> = []
+                    for h in before {
+                        if !tls12.contains(h) { gone.push(h.clone()) }
+                    }
                     std.sync.Shared.with_mutex(state) { mut s =>
+                        s.tls12.retain { h => !gone.contains(h) }
                         for h in tls12 {
-                            if !s.tls12.contains(h) && s.tls12.len() < 1_000 { s.tls12.push(h.clone()) }
+                            if !before.contains(h) && !s.tls12.contains(h) && s.tls12.len() < 1_000 { s.tls12.push(h.clone()) }
                         }
                         let e = s.feeds.remove(url) ?? FeedEntry {}
                         e.fetching = false
@@ -207,7 +213,7 @@ pub fn rss.FeedsConfig.fetch_config(c: rss.FeedsConfig) -> fetch.Config {
         timeout_ms: c.timeout_ms,
         connect_ms: c.connect_ms,
         allow_private: c.allow_private,
-        curl_fallback: c.curl_fallback,
+        tls12_fallback: c.tls12_fallback,
         user_agent: "rss2mcp/${rss.VERSION}",
         accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
     }
@@ -215,8 +221,9 @@ pub fn rss.FeedsConfig.fetch_config(c: rss.FeedsConfig) -> fetch.Config {
 
 /// Fetches and parses the feed at `url` with blood-fetch: every hop's address is checked as
 /// it's connected to, and a host that resolves to a non-public address is `Blocked`. `tls12`
-/// lists hosts known to speak only TLS 1.2, fetched with curl; a host found to need it is added.
-pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) -> Vec<rss.FeedItem> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
+/// lists hosts known to speak only TLS 1.2; a host found to need it is added, and one found to
+/// have moved to TLS 1.3 is removed.
+pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) -> Vec<rss.FeedItem> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { rss.FeedError } {
     let started = std.sys.Clock.now()
     let got = try fetch.get(config.fetch_config(), url, mut tls12)
     let ms = (std.sys.Clock.now() - started) / 1_000_000
@@ -232,7 +239,7 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) ->
     match parsed {
         .Ok(items) => {
             let newest = if items.is_empty() { "-" } else { mcp.rfc3339_ms(items[0].published) }
-            std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", url), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("curl", r.via_curl)])
+            std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", url), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("tls12", r.tls12)])
             items
         },
         .Err(e) => {

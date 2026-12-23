@@ -15,9 +15,9 @@ Lock {
       url: "https://github.com/jamesward/blood-fetch"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "49f0ca35bae9523985a7ea9ca4f27bead8081676"
-      hash: "blake3:53450aacc5dcb00e19a6f239ccf973a68b8d662c8739a3ebce9ecca79c8f61be"
-      deps: ["http", "http.tls"]
+      commit: "bcfe16ec6b76457a62ae6caefcc9aa5f18e05c7c"
+      hash: "blake3:cdf25d98c4c8f92b480492d8906e5afbc44aa218e6a97a46f534398d47a7899d"
+      deps: ["http", "http.tls", "tls"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
