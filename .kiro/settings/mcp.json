@@ -8,6 +8,10 @@
       "type": "http",
       "url": "https://mcp.mcpjam.com/mcp",
       "disabled": true
+    },
+    "skills": {
+      "type": "http",
+      "url": "https://www.skillsjars.com/mcp?skill=com.jamesward:skills&skill=com.skillsjars:anomalyco__blood__blood:0.0.20"
     }
   }
 }
