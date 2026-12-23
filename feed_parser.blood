@@ -1,0 +1,214 @@
+/// Reads RSS (0.9x, 1.0 and 2.0) and Atom feeds with `pkg/xml`, which never loads a DTD or an
+/// external entity: a `DOCTYPE` is skipped (RSS 0.91 feeds declare one) and an entity it
+/// declares stays literal.
+namespace rss
+
+/// The feed's items that have an id and a date, newest first. An item with neither a published
+/// nor an updated date can't be placed after a cursor, so it's left out, and a feed whose items
+/// all lack one is `Undated`. An HTML page is reported as one, with the feeds it links to.
+pub fn rss.parse_feed(url: str, bytes: Vec<u8>) -> Vec<rss.FeedItem> fails { rss.FeedError } {
+    let doc = rss.utf8_document(bytes)
+    let head_end = if doc.len() > 4096 { 4096 } else { doc.len() }
+    let head = std.text.from_utf8_lossy(doc[0..head_end]).lower()
+    if rss.looks_html(head) {
+        let links = rss.feed_links(std.text.from_utf8_lossy(doc.view_of()), url)
+        let hint = if links.is_empty() { "it doesn't link to one" } else { "it links to ${std.text.join(links, ", ")}" }
+        fail rss.FeedError.Unparseable { url: url.clone(), reason: "it's an HTML page, not a feed; ${hint}" }
+    }
+    let entries = rss.scan_entries(doc) catch {
+        rss.ParseFailure { reason } => fail rss.FeedError.Unparseable { url: url.clone(), reason },
+    }
+    let items: Vec<rss.FeedItem> = []
+    for e in entries {
+        if rss.item_of(e) is .Some(item) { items.push(item) }
+    }
+    if !entries.is_empty() && items.is_empty() { fail rss.FeedError.Undated { url: url.clone(), items: entries.len() } }
+    items.sort_by { (a: rss.FeedItem, b: rss.FeedItem) -> std.Ordering => b.published.cmp(a.published) }
+    items
+}
+
+/// Why a document isn't a feed.
+pub struct rss.ParseFailure {
+    pub reason: str
+}
+
+/// One `item` or `entry` as read, before its fields are checked.
+pub struct rss.RawEntry {
+    pub id: str = ""
+    pub title: str = ""
+    pub link: str = ""
+    /// The first `rel="alternate"` (or rel-less) Atom link.
+    pub atom_link: str = ""
+    pub published: str = ""
+    pub updated: str = ""
+    pub author: str = ""
+    pub categories: Vec<str> = []
+    pub summary: str = ""
+    pub content: Vec<str> = []
+}
+
+/// The document as UTF-8: a BOM dropped, and an ISO-8859-1 or Windows-1252 one transcoded.
+pub fn rss.utf8_document(bytes: Vec<u8>) -> Vec<u8> {
+    let start: u64 = if bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf { 3 } else { 0 }
+    let body: Vec<u8> = bytes[start..bytes.len()].to_vec()
+    let first_end = if body.len() > 200 { 200 } else { body.len() }
+    let decl = std.text.from_utf8_lossy(body[0..first_end]).lower()
+    let latin = decl.starts_with("<?xml") && (decl.contains("iso-8859-1") || decl.contains("windows-1252") || decl.contains("latin1") || decl.contains("us-ascii"))
+    if !latin { return body }
+    let out = std.bytes.Bytes.new()
+    for b in body {
+        if b < 0x80 { out.push_byte(b) } else { out.push_str(rss.utf8_of(b.to_u64())) }
+    }
+    out.view_of().to_vec()
+}
+
+/// Every `item` (RSS) or `entry` (Atom) of the document, with the fields this reads.
+pub fn rss.scan_entries(doc: Vec<u8>) -> Vec<rss.RawEntry> fails { rss.ParseFailure } {
+    let s = xml.Scanner.new()
+    s.push(doc.view_of())
+    s.finish()
+    let out: Vec<rss.RawEntry> = []
+    // Local names of the open elements.
+    let stack: Vec<str> = []
+    let root = ""
+    let entry: Option<rss.RawEntry> = .None
+    let entry_depth: u64 = 0
+    // The entry's child being read: its name, text, the content type, and the depth it opened at.
+    let field = ""
+    let field_kind = ""
+    let field_depth: u64 = 0
+    let text = std.bytes.Bytes.new()
+    let author_name = ""
+    loop {
+        let step = s.next() catch {
+            e => fail rss.ParseFailure { reason: "malformed XML (${std.text.show(e)})" },
+        }
+        let .Token { token } = step else { break }
+        let buf = s.buffer()
+        match token.kind {
+            .StartTag | .EmptyTag => {
+                let name = std.text.from_utf8_lossy(token.local(buf)).lower()
+                let empty = token.kind is .EmptyTag
+                if root.is_empty() {
+                    root = name.clone()
+                    if !(root == "rss" || root == "feed" || root == "rdf") { fail rss.ParseFailure { reason: "its root element is <${name}>" } }
+                }
+                let depth = stack.len()
+                if entry.is_none() && (name == "item" || name == "entry") && !empty {
+                    entry = .Some(rss.RawEntry {})
+                    entry_depth = depth
+                } else if entry.is_some() {
+                    let e = entry.clone() ?? rss.RawEntry {}
+                    if field.is_empty() && depth == entry_depth + 1 {
+                        // A child of the entry.
+                        if name == "link" && token.attr(buf, "href") is .Some(href) {
+                            let rel = match token.attr(buf, "rel") {
+                                .Some(r) => r.value(buf),
+                                .None => "alternate",
+                            }
+                            if rel == "alternate" && e.atom_link.is_empty() { e.atom_link = href.value(buf).trim() }
+                        } else if name == "category" && token.attr(buf, "term") is .Some(term) {
+                            e.categories.push(term.value(buf).trim())
+                        }
+                        entry = .Some(e)
+                        if !empty {
+                            field = name.clone()
+                            field_depth = depth
+                            field_kind = match token.attr(buf, "type") {
+                                .Some(t) => t.value(buf).lower(),
+                                .None => "",
+                            }
+                            text.clear()
+                        }
+                    } else if field == "author" && name == "name" {
+                        text.clear()
+                    } else if !field.is_empty() && field_kind == "xhtml" && breaks_text(name) {
+                        text.push_byte(' ')
+                    }
+                }
+                if !empty { stack.push(name) }
+            },
+            .EndTag => {
+                let name = std.text.from_utf8_lossy(token.local(buf)).lower()
+                if stack.is_empty() { continue }
+                stack = stack[0..stack.len() - 1].to_vec()
+                let depth = stack.len()
+                if entry.is_some() {
+                    let e = entry.clone() ?? rss.RawEntry {}
+                    if !field.is_empty() && depth == field_depth {
+                        let value = std.text.from_utf8_lossy(text.view_of())
+                        if field == "author" && !author_name.is_empty() { e = rss.set_field(e, "author", "", author_name) }
+                        else { e = rss.set_field(e, field, field_kind, value) }
+                        author_name = ""
+                        field = ""
+                        entry = .Some(e)
+                    } else if field == "author" && name == "name" {
+                        author_name = std.text.from_utf8_lossy(text.view_of()).trim()
+                    } else if depth == entry_depth && (name == "item" || name == "entry") {
+                        out.push(e.clone())
+                        entry = .None
+                    }
+                }
+            },
+            .Text => {
+                if !field.is_empty() { xml.decode_into(token.content(buf), mut text) }
+            },
+            .Cdata => {
+                if !field.is_empty() { text.push_bytes(token.content(buf)) }
+            },
+            _ => (),
+        }
+    }
+    if root.is_empty() { fail rss.ParseFailure { reason: "it has no root element" } }
+    out
+}
+
+/// `e` with child `name` (of content type `kind`) read as `value`.
+priv fn rss.set_field(e: rss.RawEntry, name: str, kind: str, value: str) -> rss.RawEntry {
+    let v = value.trim()
+    let out = e.clone()
+    match name {
+        "title" => out.title = v,
+        "link" => if out.link.is_empty() { out.link = v },
+        "guid" | "id" => out.id = v,
+        "pubdate" | "published" | "issued" => out.published = v,
+        "updated" | "date" | "modified" => out.updated = v,
+        "author" | "creator" => if out.author.is_empty() { out.author = v },
+        "category" | "subject" => if !v.is_empty() { out.categories.push(v) },
+        "description" | "summary" => out.summary = v,
+        "encoded" | "content" => if !v.is_empty() { out.content.push(v) },
+        _ => (),
+    }
+    let _ = kind
+    out
+}
+
+/// The item `e` describes, or `None` when it has no id (nor link) or no date.
+pub fn rss.item_of(e: rss.RawEntry) -> Option<rss.FeedItem> {
+    let link = if !e.atom_link.is_empty() { e.atom_link.clone() } else { e.link.clone() }
+    let id = if !e.id.is_empty() { e.id.clone() } else { link.clone() }
+    if id.is_empty() { return .None }
+    let published = rss.parse_date(e.published) ?? rss.parse_date(e.updated) ?? return .None
+    let title = rss.html_text(e.title)
+    let summary = rss.html_text(e.summary)
+    let content: Vec<str> = []
+    for c in e.content {
+        let t = rss.html_text(c)
+        if !t.is_empty() { content.push(t) }
+    }
+    .Some(rss.FeedItem {
+        id,
+        title: rss.non_blank(title),
+        link: rss.non_blank(link),
+        published,
+        author: rss.non_blank(rss.html_text(e.author)),
+        categories: e.categories.clone(),
+        summary: rss.non_blank(summary),
+        content: rss.non_blank(std.text.join(content, "\n\n")),
+    })
+}
+
+pub fn rss.non_blank(s: str) -> Option<str> {
+    let t = s.trim()
+    if t.is_empty() { .None } else { .Some(t) }
+}

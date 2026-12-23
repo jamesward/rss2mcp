@@ -1,0 +1,101 @@
+namespace rss
+
+/// Minute `m` of 2026-01-01, in epoch ms.
+priv fn at(m: u64) -> u64 { 1_767_225_600_000 + m * 60_000 }
+
+priv fn item(id: str, minute: u64, title: str) -> rss.FeedItem {
+    rss.FeedItem { id: id.clone(), title: .Some(title.clone()), link: .Some("https://example.com/${id}"), published: at(minute) }
+}
+
+/// c (minute 3), b (2), a (1): newest first, as a feed is read.
+priv fn three() -> Vec<rss.FeedItem> {
+    [item("c", 3, "ZIO 3"), item("b", 2, "Kotlin"), item("a", 1, "MCP news")]
+}
+
+priv fn everything() -> rss.FeedSubscription { rss.FeedSubscription { feedUrl: FEED_URL } }
+
+priv fn cur(m: u64) -> Option<str> { .Some("${at(m)}") }
+
+priv fn ids(batch: mcp.EventBatch) -> Vec<str> { batch.events.map { e => e.event_id.clone() } }
+
+test "item events: with no cursor, the newest item's position and no events; an empty feed is now" {
+    let b = rss.since(everything(), three(), .None, .None, 100, at(10))
+    assert b.events.is_empty()
+    assert b.cursor == cur(3)
+    let e = rss.since(everything(), [], .None, .None, 100, at(10))
+    assert e.cursor == cur(10)
+}
+
+test "item events: the items after the cursor, oldest first, each with its own position" {
+    let b = rss.since(everything(), three(), cur(1), .None, 100, at(10))
+    assert ids(b) == [rss.event_id("b"), rss.event_id("c")]
+    assert b.events.map { e => e.cursor.clone() } == [cur(2), cur(3)]
+    assert b.cursor == cur(3)
+    assert !b.has_more
+    assert !b.truncated
+    let d = std.json.Value.parse(b.events[0].data)?
+    assert d.get("itemId")?.as_str() == .Some("b")
+    assert d.get("feedUrl")?.as_str() == .Some(FEED_URL)
+    assert d.get("published")?.as_str() == .Some("2026-01-01T00:02:00Z")
+    assert b.events[0].timestamp == "2026-01-01T00:02:00Z"
+    let none = rss.since(everything(), three(), cur(3), .None, 100, at(10))
+    assert none.events.is_empty()
+    assert none.cursor == cur(3)
+}
+
+test "item events: keywords filter, but the cursor moves past the items left out" {
+    let sub = rss.FeedSubscription { feedUrl: FEED_URL, keywords: .Some(["zio", "mcp"]) }
+    let b = rss.since(sub, three(), cur(0), .None, 100, at(10))
+    assert ids(b) == [rss.event_id("a"), rss.event_id("c")]
+    assert b.cursor == cur(3)
+}
+
+test "item events: maxEvents leaves the rest; maxAge skips older items and says so" {
+    let capped = rss.since(everything(), three(), cur(0), .None, 2, at(10))
+    assert ids(capped) == [rss.event_id("a"), rss.event_id("b")]
+    assert capped.has_more
+    assert capped.cursor == cur(2)
+    let aged = rss.since(everything(), three(), cur(0), .Some(8 * 60_000), 100, at(10))
+    assert ids(aged) == [rss.event_id("b"), rss.event_id("c")]
+    assert aged.truncated
+    assert aged.cursor == cur(3)
+}
+
+test "item events: a foreign cursor, or one days ahead of the clock, restarts and says so" {
+    let foreign = rss.since(everything(), three(), .Some("not-a-cursor"), .None, 100, at(10))
+    assert foreign.events.is_empty()
+    assert foreign.truncated
+    assert foreign.cursor == cur(3)
+    let ahead = rss.since(everything(), three(), cur(10 + 3 * 24 * 60), .None, 100, at(10))
+    assert ahead.events.is_empty()
+    assert ahead.truncated
+    assert ahead.cursor == cur(3)
+}
+
+test "item events: what a feed failure is for a new subscription and for one with a cursor" {
+    let u = FEED_URL
+    let status = rss.FeedError.HttpStatus { url: u.clone(), status: 404 }
+    assert rss.event_error(true, status) is mcp.EventError.InvalidParams { .. }
+    assert rss.event_error(false, status.clone()) is mcp.EventError.Upstream { .. }
+    assert rss.event_error(true, rss.FeedError.HttpStatus { url: u.clone(), status: 503 }) is mcp.EventError.Upstream { .. }
+    assert rss.event_error(true, rss.FeedError.Blocked { url: u.clone(), reason: "private" }) is mcp.EventError.Forbidden { .. }
+    assert rss.event_error(true, rss.FeedError.Unreachable { url: u.clone(), reason: "timeout" }) is mcp.EventError.Upstream { .. }
+    assert rss.event_error(true, rss.FeedError.Unparseable { url: u.clone(), reason: "html" }) is mcp.EventError.InvalidParams { .. }
+    assert rss.event_error(true, rss.FeedError.Undated { url: u.clone(), items: 3 }) is mcp.EventError.InvalidParams { .. }
+    assert rss.event_error(false, rss.FeedError.Undated { url: u.clone(), items: 3 }) is mcp.EventError.Upstream { .. }
+    assert rss.FeedError.HttpStatus { url: u.clone(), status: 503 }.transient()
+    assert rss.FeedError.HttpStatus { url: u.clone(), status: 429 }.transient()
+    assert !rss.FeedError.HttpStatus { url: u.clone(), status: 404 }.transient()
+    assert !rss.FeedError.Unparseable { url: u.clone(), reason: "html" }.transient()
+}
+
+test "item events: arguments are checked" {
+    let ok = std.json.Value.parse("{\"feedUrl\":\" https://example.com/feed \",\"keywords\":[\"ZIO\"]}")?
+    let sub = try rss.subscription_of(ok)
+    let .Ok(s) = sub else { return assert false }
+    assert s.feedUrl == "https://example.com/feed"
+    assert s.keywords == .Some(["zio"])
+    for bad in ["{}", "{\"feedUrl\":\"ftp://x/\"}", "{\"feedUrl\":\"https://example.com/\",\"keywords\":[\" \"]}", "{\"feedUrl\":7}"] {
+        assert (try rss.subscription_of(std.json.Value.parse(bad)?)) is .Err(mcp.EventError.InvalidParams { .. })
+    }
+}

@@ -1,0 +1,110 @@
+/// `GET /health`: always `200`, with each feed read in the last hour and how reading it has
+/// gone. It's public, so it names a feed by its URL without the query, and never shows a
+/// subscription's callback URL or arguments. Every other request is logged as it arrives.
+namespace rss
+
+/// One feed in the report.
+@derive(std.Json)
+pub struct rss.HealthFeed {
+    pub feed: str
+    pub webhookSubscriptions: u64
+    pub requests: u64
+    pub fetches: u64
+    pub failures: u64
+    pub consecutiveFailures: u64
+    @std.Json(omit_empty: true) pub lastRequestAt: str = ""
+    @std.Json(omit_empty: true) pub lastFetchAt: str = ""
+    pub lastFetchMs: u64
+    @std.Json(omit_empty: true) pub lastSuccessAt: str = ""
+    @std.Json(omit_empty: true) pub lastError: str = ""
+    @std.Json(omit_empty: true) pub backingOffUntil: str = ""
+    pub items: u64
+    @std.Json(omit_empty: true) pub newestItemAt: str = ""
+}
+
+priv fn rss.health_feed(url: str, subs: u64, s: rss.FeedStats) -> rss.HealthFeed {
+    rss.HealthFeed {
+        feed: rss.url_shown(url),
+        webhookSubscriptions: subs,
+        requests: s.requests,
+        fetches: s.fetches,
+        failures: s.failures,
+        consecutiveFailures: s.consecutiveFailures,
+        lastRequestAt: s.lastRequestAt.clone(),
+        lastFetchAt: s.lastFetchAt.clone(),
+        lastFetchMs: s.lastFetchMs,
+        lastSuccessAt: s.lastSuccessAt.clone(),
+        lastError: s.lastError.clone(),
+        backingOffUntil: s.backingOffUntil.clone(),
+        items: s.items,
+        newestItemAt: s.newestItemAt.clone(),
+    }
+}
+
+@derive(std.Json)
+pub struct rss.HealthReport {
+    pub status: str
+    pub version: str
+    pub webhookSubscriptions: u64
+    pub feeds: Vec<rss.HealthFeed>
+}
+
+/// The report, from the feeds' stats and the live webhook subscriptions.
+pub fn rss.health_report() -> rss.HealthReport needs { rss.Feeds, mcp.Webhooks } {
+    let subs: Map<str, u64> = Map.new()
+    let total: u64 = 0
+    for w in mcp.Webhooks.list() {
+        if w.name != rss.EVENT_NAME { continue }
+        let args = std.json.Value.parse(w.arguments) ?? std.json.Value.Null
+        let url = (args.get_view("feedUrl") ?? std.json.Value.Null).as_str() ?? continue
+        let key = (try rss.feed_url(url)).ok() ?? continue
+        subs.insert(key.clone(), (subs.get(key) ?? 0) + 1)
+        total += 1
+    }
+    let feeds: Vec<rss.HealthFeed> = []
+    let seen: Vec<str> = []
+    for (url, stats) in rss.Feeds.stats() {
+        feeds.push(health_feed(url, subs.get(url) ?? 0, stats))
+        seen.push(url.clone())
+    }
+    for k in subs.keys_view() {
+        if !seen.contains(k) { feeds.push(health_feed(k, subs.get(k) ?? 0, rss.FeedStats {})) }
+    }
+    feeds.sort_by { (a: rss.HealthFeed, b: rss.HealthFeed) -> std.Ordering => a.feed.cmp(b.feed) }
+    rss.HealthReport { status: "ok", version: rss.VERSION, webhookSubscriptions: total, feeds }
+}
+
+/// `/health`, and a log line for each request.
+pub layer rss.Routes: mcp.HttpRoutes needs { rss.Feeds, mcp.Webhooks, std.Log } {
+    fn observe(req: mcp.HttpExchange) {
+        // heroku-ops probes /health every minute: not logged.
+        if req.path == "/health" { return }
+        let session = req.header("mcp-session-id")
+        let shown_session = if session.is_empty() { "-" } else if session.len() > 8 { "${session[0..8]}…" } else { session.clone() }
+        let auth = req.header("authorization")
+        let scheme = if auth.is_empty() { "none" } else { auth.split(" ")[0].clone() }
+        std.Log.log(.Info, "rss.http", "Request received", [
+            .Str("request_id", rss.or_dash(req.header("x-request-id"))),
+            .Str("http_method", req.method),
+            .Str("path", req.path),
+            .Str("user_agent", rss.or_dash(req.header("user-agent"))),
+            .Str("mcp_method", rss.or_dash(req.header("mcp-method"))),
+            .Str("mcp_name", rss.or_dash(req.header("mcp-name"))),
+            .Str("mcp_protocol_version", rss.or_dash(req.header("mcp-protocol-version"))),
+            .Str("mcp_session", shown_session),
+            .Str("authorization", scheme),
+            .Str("content_type", rss.or_dash(req.header("content-type"))),
+            .Str("content_length", rss.or_dash(req.header("content-length"))),
+            .Str("accept", rss.or_dash(req.header("accept"))),
+        ])
+    }
+
+    fn route(req: mcp.HttpExchange) -> Option<mcp.HttpReply> {
+        if req.path == "/health" && (req.method == "GET" || req.method == "HEAD") {
+            return .Some(mcp.HttpReply { body: std.json.encode(rss.health_report()) })
+        }
+        .None
+    }
+}
+
+pub fn rss.or_dash(s: str) -> str { if s.is_empty() { "-" } else { s.clone() } }

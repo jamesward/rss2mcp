@@ -1,0 +1,66 @@
+/// Logs as one JSON object per line on standard output: `timestamp`, `level`, `target`,
+/// `message`, then each field. `LOG_LEVEL` sets the floor (`INFO` when unset).
+namespace rss
+
+/// The level `LOG_LEVEL` names, or `Info`.
+pub fn rss.level_named(name: str) -> std.log.Level {
+    match name.trim().upper() {
+        "TRACE" => .Trace,
+        "DEBUG" => .Debug,
+        "WARN" | "WARNING" => .Warn,
+        "ERROR" => .Error,
+        _ => .Info,
+    }
+}
+
+priv fn rss.level_label(level: std.log.Level) -> str {
+    match level {
+        .Trace => "TRACE",
+        .Debug => "DEBUG",
+        .Info => "INFO",
+        .Warn => "WARN",
+        .Error => "ERROR",
+    }
+}
+
+/// One log line, without its newline.
+pub fn rss.log_line(at: str, level: std.log.Level, target: str, msg: str, fields: [std.log.Field]) -> str {
+    let out = "{\"timestamp\":${std.json.encode(at)},\"level\":\"${rss.level_label(level)}\""
+    if !target.is_empty() { out.push(",\"target\":${std.json.encode(target)}") }
+    out.push(",\"message\":${std.json.encode(msg)}")
+    for f in fields {
+        match f {
+            .Str(k, v) => out.push(",${std.json.encode(k)}:${std.json.encode(v)}"),
+            .Int(k, v) => out.push(",${std.json.encode(k)}:${v}"),
+            .Uint(k, v) => out.push(",${std.json.encode(k)}:${v}"),
+            .Float(k, v) => out.push(",${std.json.encode(k)}:${v}"),
+            .Bool(k, v) => out.push(",${std.json.encode(k)}:${v}"),
+        }
+    }
+    out.push("}")
+    out
+}
+
+/// JSON lines on standard output, from `min` up.
+pub layer rss.JsonLog(min: std.log.Level): std.Log needs { std.sys.Stdio, std.sys.Clock } {
+    let lock: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn enabled(level: std.log.Level, _target: str) -> bool { level >= min }
+
+    fn emit(level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        if level < min { return }
+        let line = rss.log_line(std.time.format_rfc3339(std.sys.Clock.wall()), level, target, msg, fields)
+        line.push("\n")
+        // One line at a time: workers log concurrently.
+        std.sync.Shared.with_mutex(lock) { mut n =>
+            n += 1
+            let _ = try std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())
+        }
+    }
+
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}

@@ -1,0 +1,198 @@
+namespace rss
+
+const FEED_URL: str = "https://example.com/feed.xml"
+
+const RSS_FEED: str = """
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Example</title>
+    <link>https://example.com</link>
+    <description>Example feed</description>
+    <item>
+      <title>Older &amp; wiser</title>
+      <link>https://example.com/older</link>
+      <guid>older-guid</guid>
+      <pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate>
+      <description>&lt;p&gt;Hello &lt;b&gt;ZIO&lt;/b&gt;&lt;/p&gt;</description>
+      <category>scala</category>
+    </item>
+    <item>
+      <title>Newer</title>
+      <link>https://example.com/newer</link>
+      <pubDate>Fri, 02 Jan 2026 00:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Undated</title>
+      <guid>undated</guid>
+    </item>
+  </channel>
+</rss>
+"""
+
+const ATOM_FEED: str = """
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example</title>
+  <id>urn:example</id>
+  <updated>2026-01-03T00:00:00Z</updated>
+  <entry>
+    <title>An Atom entry</title>
+    <id>urn:example:1</id>
+    <link rel="replies" href="https://example.com/atom-1/comments"/>
+    <link href="https://example.com/atom-1"/>
+    <updated>2026-01-03T00:00:00Z</updated>
+    <author><name>James</name><email>j@example.com</email></author>
+    <category term="blood"/>
+    <content type="html">&lt;p&gt;Full &lt;i&gt;text&lt;/i&gt;&lt;/p&gt;</content>
+  </entry>
+</feed>
+"""
+
+priv fn parse(text: str) -> Result<Vec<rss.FeedItem>, rss.FeedError> {
+    try rss.parse_feed(FEED_URL, std.bytes.of_str(text).view_of().to_vec())
+}
+
+priv fn ms(text: str) -> u64 { rss.parse_date(text) ?? 0 }
+
+test "feed parser: RSS items newest first, as plain text, without the undated ones" {
+    let items = parse(RSS_FEED)?
+    assert items.len() == 2
+    assert items[0].id == "https://example.com/newer"
+    assert items[1].id == "older-guid"
+    assert items[1].title == .Some("Older & wiser")
+    assert items[1].summary == .Some("Hello ZIO")
+    assert items[1].categories == ["scala"]
+    assert items[0].published == ms("2026-01-02T00:00:00Z")
+}
+
+test "feed parser: Atom entries, with their alternate link, author name and content" {
+    let items = parse(ATOM_FEED)?
+    assert items.len() == 1
+    assert items[0].id == "urn:example:1"
+    assert items[0].content == .Some("Full text")
+    assert items[0].author == .Some("James")
+    assert items[0].link == .Some("https://example.com/atom-1")
+    assert items[0].categories == ["blood"]
+}
+
+test "feed parser: RSS 1.0 (RDF) with Dublin Core dates and content:encoded" {
+    let rdf = """
+<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel rdf:about="https://example.com"><title>t</title></channel>
+  <item rdf:about="https://example.com/1">
+    <title>One</title>
+    <link>https://example.com/1</link>
+    <dc:date>2026-02-01T10:00:00+01:00</dc:date>
+    <dc:creator>Ada</dc:creator>
+    <content:encoded><![CDATA[<p>Body <b>one</b></p>]]></content:encoded>
+  </item>
+</rdf:RDF>
+"""
+    let items = parse(rdf)?
+    assert items.len() == 1
+    assert items[0].id == "https://example.com/1"
+    assert items[0].published == ms("2026-02-01T09:00:00Z")
+    assert items[0].author == .Some("Ada")
+    assert items[0].content == .Some("Body one")
+}
+
+test "feed parser: what isn't a feed" {
+    assert parse("<html><body>nope</body></html>") is .Err(rss.FeedError.Unparseable { .. })
+    assert parse("<svg/>") is .Err(rss.FeedError.Unparseable { .. })
+    assert parse("not xml at all <") is .Err(rss.FeedError.Unparseable { .. })
+    // RSS 0.91 items have no dates: the feed parses, but can't be followed.
+    let rss091 = """
+<?xml version="1.0"?>
+<!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd">
+<rss version="0.91"><channel><title>Old</title><link>https://example.com</link><description>d</description>
+<item><title>Hello</title><link>https://example.com/hello</link><description>hi</description></item>
+</channel></rss>
+"""
+    assert parse(rss091) is .Err(rss.FeedError.Undated { items: 1, .. })
+    let empty = "<rss version=\"2.0\"><channel><title>t</title><link>https://example.com</link><description>d</description></channel></rss>"
+    assert parse(empty)?.is_empty()
+}
+
+test "feed parser: an external entity is never read" {
+    let xxe = """
+<?xml version="1.0"?>
+<!DOCTYPE rss [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<rss version="2.0"><channel><title>t</title><link>https://example.com</link><description>d</description>
+<item><title>&xxe;</title><guid>x</guid><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate></item>
+</channel></rss>
+"""
+    let items = parse(xxe)?
+    assert items.len() == 1
+    assert !(items[0].title ?? "").contains("root:")
+}
+
+test "feed parser: an HTML page is reported as one, with the feeds it links to" {
+    let page = """
+<!doctype html><html><head><title>Blog</title>
+<link rel="alternate" type="application/rss+xml" href="/feed.xml">
+<link rel="alternate" type="application/atom+xml" href="https://example.com/atom.xml">
+<link rel="stylesheet" href="/style.css">
+</head><body>hi</body></html>
+"""
+    let r = parse(page)
+    let .Err(e) = r else { return assert false }
+    assert e.message() == "${FEED_URL} isn't an RSS or Atom feed: it's an HTML page, not a feed; it links to https://example.com/feed.xml, https://example.com/atom.xml"
+    let plain = parse("<html><body>nothing here</body></html>")
+    let .Err(p) = plain else { return assert false }
+    assert p.message().ends_with("it doesn't link to one")
+}
+
+test "feed parser: an ISO-8859-1 feed is read as such" {
+    let head = std.bytes.of_str("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><rss version=\"2.0\"><channel><item><guid>g</guid><title>Caf").view_of().to_vec()
+    head.push(0xe9)
+    for b in std.bytes.of_str("</title><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate></item></channel></rss>").view_of() { head.push(b) }
+    let items = try rss.parse_feed(FEED_URL, head)
+    assert (items?)[0].title == .Some("Café")
+}
+
+test "dates: RFC 822 and RFC 3339, strict and sloppy" {
+    let base = ms("2026-01-01T00:00:00Z")
+    assert base == 1767225600000
+    assert ms("Thu, 01 Jan 2026 00:00:00 GMT") == base
+    assert ms("Thu, 1 Jan 2026 00:00:00 +0000") == base
+    assert ms("01 Jan 2026 00:00 GMT") == base
+    assert ms("Wed, 31 Dec 2025 19:00:00 EST") == base
+    assert ms("Thu, 01 Jan 26 00:00:00 GMT") == base
+    assert ms("Thu, 01 Jan 2026 01:00:00 +01:00") == base
+    assert ms("2026-01-01") == base
+    assert ms("2026-01-01T00:00:00") == base
+    assert ms("2026-01-01T00:00:00.250Z") == base + 250
+    assert ms("2025-12-31T16:00:00-08:00") == base
+    assert rss.parse_date("yesterday").is_none()
+    assert rss.parse_date("").is_none()
+}
+
+test "html: text, entities and whitespace" {
+    assert rss.html_text("<p>Hello <b>ZIO</b></p><p>again</p>") == "Hello ZIO again"
+    assert rss.html_text("a&nbsp;b &amp; c &#8212; &#x2014; &rsquo;") == "a b & c \u{2014} \u{2014} \u{2019}"
+    assert rss.html_text("<script>alert(1)</script>shown<style>p{}</style>") == "shown"
+    assert rss.html_text("<!-- hidden -->x <a href=\"y>z\">link</a>") == "x link"
+    assert rss.html_text("no tags,\n\n  just   text") == "no tags, just text"
+    assert rss.html_text("AT&T and a & b") == "AT&T and a & b"
+}
+
+test "domain: feed URLs, event ids and shortening" {
+    assert (try rss.feed_url(" https://example.com/feed ")) is .Ok("https://example.com/feed")
+    for bad in ["ftp://example.com/", "https://u:p@example.com/", "example.com/feed", "https:///x"] {
+        assert (try rss.feed_url(bad)) is .Err(rss.FeedError.Invalid { .. })
+    }
+    let id = rss.event_id("https://news.ycombinator.com/item?id=50583820")
+    assert id.starts_with("item_")
+    assert id.len() == 37
+    assert id == rss.event_id("https://news.ycombinator.com/item?id=50583820")
+    assert id != rss.event_id("https://news.ycombinator.com/item?id=50583821")
+    assert rss.shorten("abcdef", 4) == "abc…"
+    assert rss.shorten("abcd", 4) == "abcd"
+    assert rss.shorten("ééééé", 3) == "éé…"
+    let long = ""
+    for _ in 0..10_000 { long.push("a") }
+    let item = rss.FeedItem { id: "x", published: 0, summary: .Some(long) }
+    assert (rss.item_published(FEED_URL, item).summary ?? "").len() == 1_999 + 3
+}

@@ -1,0 +1,351 @@
+/// Reading feeds over HTTP: each feed is fetched at most once per `ttl_ms`, whatever the number
+/// of subscriptions to it, and callers asking while a fetch is under way share it. A feed that
+/// fails isn't fetched again for `backoff_ms`, doubled for each failure in a row up to
+/// `max_backoff_ms`; meanwhile its readers get the last error.
+namespace rss
+
+pub struct rss.FeedsConfig {
+    pub max_bytes: u64 = 5_242_880
+    pub max_redirects: u64 = 5
+    /// How long a fetch may take, redirects included.
+    pub timeout_ms: u64 = 20_000
+    /// How long a connection may take to open.
+    pub connect_ms: u64 = 16_000
+    /// How long a fetched feed is reused.
+    pub ttl_ms: u64 = 60_000
+    pub backoff_ms: u64 = 30_000
+    pub max_backoff_ms: u64 = 900_000
+    /// Read feeds at loopback, private and other non-global addresses: for tests only.
+    pub allow_private: bool = false
+    /// Blood's TLS speaks 1.3 alone. For a host that speaks only TLS 1.2 (hnrss.org does), fetch
+    /// the hop with `curl` instead, pinned to an address checked here (`--resolve`), without
+    /// redirects, and bounded in time and size like any fetch.
+    pub curl_fallback: bool = true
+}
+
+/// The wait after `failures` failed fetches in a row.
+pub fn rss.FeedsConfig.backoff_after(c: rss.FeedsConfig, failures: u64) -> u64 {
+    let shift = if failures == 0 { 0 } else if failures - 1 > 30 { 30 } else { failures - 1 }
+    let doubled = c.backoff_ms * (1u64 << shift)
+    if doubled > c.max_backoff_ms { c.max_backoff_ms } else { doubled }
+}
+
+/// How reading one feed has gone since the server started, for `/health`.
+@derive(std.Json)
+pub struct rss.FeedStats {
+    /// Reads asked for (subscription checks and `get_item`), most answered from the cache.
+    pub requests: u64 = 0
+    /// HTTP fetches.
+    pub fetches: u64 = 0
+    pub failures: u64 = 0
+    pub consecutiveFailures: u64 = 0
+    @std.Json(omit_empty: true) pub lastRequestAt: str = ""
+    @std.Json(omit_empty: true) pub lastFetchAt: str = ""
+    pub lastFetchMs: u64 = 0
+    @std.Json(omit_empty: true) pub lastSuccessAt: str = ""
+    @std.Json(omit_empty: true) pub lastError: str = ""
+    @std.Json(omit_empty: true) pub backingOffUntil: str = ""
+    /// Items the last successful fetch found.
+    pub items: u64 = 0
+    @std.Json(omit_empty: true) pub newestItemAt: str = ""
+}
+
+/// Reads a feed's items, newest first.
+pub shareable service rss.Feeds {
+    fn items(url: str) -> Vec<rss.FeedItem> fails { rss.FeedError };
+    /// How reading each feed asked for in the last hour has gone.
+    fn stats() -> Vec<(str, rss.FeedStats)>;
+}
+
+priv struct FeedEntry {
+    items: Vec<rss.FeedItem> = []
+    /// When `items` was fetched (wall ms); `0` for never.
+    fetched_at: u64 = 0
+    /// A fetch is under way.
+    fetching: bool = false
+    /// The last failure, and when the feed may be fetched again (wall ms).
+    error: Option<rss.FeedError> = .None
+    retry_at: u64 = 0
+    /// When it was last asked for (wall ms).
+    requested_at: u64 = 0
+    stats: rss.FeedStats = rss.FeedStats {}
+}
+
+priv struct FeedsState {
+    feeds: Map<str, FeedEntry> = Map.new()
+}
+
+/// A stats entry is dropped when its feed wasn't asked for in this long.
+const FORGET_MS: u64 = 3_600_000
+
+/// What a reader does next.
+priv enum FeedPlan {
+    Use { items: Vec<rss.FeedItem> }
+    Refuse { error: rss.FeedError }
+    Wait
+    Fetch
+}
+
+/// Feeds over HTTP, cached in memory.
+pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } {
+    let state: std.sync.Shared<std.sync.Mutex<FeedsState>> = std.sync.Shared.new_mutex<FeedsState>(FeedsState {})
+
+    fn items(url: str) -> Vec<rss.FeedItem> fails { rss.FeedError } {
+        let first = true
+        let give_up = std.sys.Clock.now() + (config.timeout_ms + 5_000) * 1_000_000
+        loop {
+            let now = mcp.wall_ms()
+            let counted = first
+            first = false
+            let plan = std.sync.Shared.with_mutex(state) { mut s =>
+                let e = s.feeds.remove(url) ?? FeedEntry {}
+                if counted {
+                    e.stats.requests += 1
+                    e.stats.lastRequestAt = mcp.rfc3339_ms(now)
+                    e.requested_at = now
+                }
+                let plan = if e.fetched_at > 0 && now < e.fetched_at + config.ttl_ms {
+                    FeedPlan.Use { items: e.items.clone() }
+                } else if e.fetching {
+                    FeedPlan.Wait
+                } else if e.error.is_some() && now < e.retry_at {
+                    FeedPlan.Refuse { error: e.error.clone() ?? rss.FeedError.Unreachable { url: url.clone(), reason: "backing off" } }
+                } else {
+                    e.fetching = true
+                    FeedPlan.Fetch
+                }
+                s.feeds.insert(url.clone(), e)
+                plan
+            }
+            match plan {
+                .Use { items } => return items,
+                .Refuse { error } => fail error,
+                .Wait => {
+                    if std.sys.Clock.now() > give_up { fail rss.FeedError.Unreachable { url: url.clone(), reason: "the feed's fetch took too long" } }
+                    std.sys.Clock.sleep(std.time.millis(25))
+                },
+                .Fetch => {
+                    let started = mcp.wall_ms()
+                    let got = try rss.fetch_feed(config, url)
+                    let took = mcp.wall_ms() - started
+                    let done = mcp.wall_ms()
+                    std.sync.Shared.with_mutex(state) { mut s =>
+                        let e = s.feeds.remove(url) ?? FeedEntry {}
+                        e.fetching = false
+                        e.stats.fetches += 1
+                        e.stats.lastFetchAt = mcp.rfc3339_ms(started)
+                        e.stats.lastFetchMs = took
+                        match got {
+                            .Ok(items) => {
+                                e.items = items.clone()
+                                e.fetched_at = done
+                                e.error = .None
+                                e.retry_at = 0
+                                e.stats.consecutiveFailures = 0
+                                e.stats.lastSuccessAt = mcp.rfc3339_ms(started)
+                                e.stats.lastError = ""
+                                e.stats.backingOffUntil = ""
+                                e.stats.items = items.len()
+                                e.stats.newestItemAt = if items.is_empty() { "" } else { mcp.rfc3339_ms(items[0].published) }
+                            },
+                            .Err(err) => {
+                                e.stats.failures += 1
+                                e.stats.consecutiveFailures += 1
+                                e.stats.lastError = err.message()
+                                e.error = .Some(err.clone())
+                                e.retry_at = done + config.backoff_after(e.stats.consecutiveFailures)
+                                e.stats.backingOffUntil = mcp.rfc3339_ms(e.retry_at)
+                                // A failure isn't cached: the backoff decides when to try again.
+                                e.fetched_at = 0
+                            },
+                        }
+                        s.feeds.insert(url.clone(), e)
+                    }
+                    match got {
+                        .Ok(items) => return items,
+                        .Err(err) => fail err,
+                    }
+                },
+            }
+        }
+    }
+
+    fn stats() -> Vec<(str, rss.FeedStats)> {
+        let now = mcp.wall_ms()
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let stale: Vec<str> = []
+            let out: Vec<(str, rss.FeedStats)> = []
+            for k in s.feeds.keys_view() {
+                let .Some(e) = s.feeds.get_view(k) else { continue }
+                if e.requested_at + FORGET_MS < now && !e.fetching {
+                    stale.push(k.clone())
+                    continue
+                }
+                let st = e.stats.clone()
+                if e.retry_at <= now { st.backingOffUntil = "" }
+                out.push((k.clone(), st))
+            }
+            for k in stale { let _ = s.feeds.remove(k) }
+            out.sort_by { (a: (str, rss.FeedStats), b: (str, rss.FeedStats)) -> std.Ordering => a.0.cmp(b.0) }
+            out
+        }
+    }
+}
+
+/// Fetches and parses the feed at `url`, following up to `max_redirects` redirects. Every hop's
+/// address is checked as it's connected to: a host that resolves to a non-public address is
+/// `Blocked`.
+pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str) -> Vec<rss.FeedItem> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
+    let started = std.sys.Clock.now()
+    let got = try rss.fetch_bytes(config, url)
+    let ms = (std.sys.Clock.now() - started) / 1_000_000
+    let bytes = match got {
+        .Ok(b) => b,
+        .Err(e) => {
+            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", url), .Str("error", e.message()), .Uint("duration_ms", ms)])
+            fail e
+        },
+    }
+    let parsed = try rss.parse_feed(url, bytes)
+    match parsed {
+        .Ok(items) => {
+            let newest = if items.is_empty() { "-" } else { mcp.rfc3339_ms(items[0].published) }
+            std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", url), .Uint("bytes", bytes.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms)])
+            items
+        },
+        .Err(e) => {
+            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", url), .Str("error", e.message()), .Uint("duration_ms", ms)])
+            fail e
+        },
+    }
+}
+
+/// The feed's bytes, through its redirects.
+priv fn rss.fetch_bytes(config: rss.FeedsConfig, url: str) -> Vec<u8> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
+    let deadline = std.sys.Clock.now() + config.timeout_ms * 1_000_000
+    let current = url.clone()
+    for hop in 0..config.max_redirects + 1 {
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail rss.FeedError.Unreachable { url: url.clone(), reason: "no answer within ${config.timeout_ms / 1_000} s" } }
+        let left = (deadline - now) / 1_000_000
+        let connect = if config.connect_ms < left { config.connect_ms } else { left }
+        let req = http.ClientRequest.get(current).with_timeout(http.ClientTimeout { connect_ms: connect, headers_ms: left, total_ms: left, idle_ms: left })
+        for (n, v) in [("User-Agent", "rss2mcp/${rss.VERSION}"), ("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")] {
+            req = (try req.clone().with_header(n, v)).ok() ?? req
+        }
+        let cfg = http.StreamConfig { allow_http: true, allow_private_ips: config.allow_private, max_body_bytes: .Some(config.max_bytes + 1) }
+        let got = provide { http.tls.Live, http.DnsLookup } {
+            try {
+                let s = http.HttpStream.open(req, cfg)?
+                defer http.HttpStream.close(move s)
+                let status = s.status()
+                let location = s.header("location") ?? ""
+                let body: Vec<u8> = if status >= 200 && status < 300 { s.read_all_bytes()? } else { [] }
+                (status, location, body)
+            }
+        }
+        let (status, location, body) = match got {
+            .Ok(r) => r,
+            .Err(e) => {
+                if !(config.curl_fallback && rss.needs_older_tls(e)) { fail rss.fetch_error(config, url, e) }
+                std.Log.log(.Debug, "rss.feeds", "Feed host needs TLS 1.2: fetching with curl", [.Str("feed", url), .Str("hop", current)])
+                rss.curl_hop(config, url, current, left)?
+            },
+        }
+        std.Log.log(.Debug, "rss.feeds", "Feed answered", [.Str("feed", url), .Str("hop", current), .Uint("status", status.to_u64()), .Str("location", location)])
+        if status >= 300 && status < 400 && status != 304 {
+            if hop == config.max_redirects { fail rss.FeedError.TooManyRedirects { url: url.clone() } }
+            if location.is_empty() { fail rss.FeedError.Unreachable { url: url.clone(), reason: "HTTP ${status} without a Location" } }
+            let base = (try http.parse_url(current)).ok() ?? fail rss.FeedError.Unreachable { url: url.clone(), reason: "invalid URL" }
+            let next = (try http.resolve_location(base, location)).ok() ?? fail rss.FeedError.Blocked { url: url.clone(), reason: "it redirected to an invalid URL" }
+            current = http.url_text(next)
+            continue
+        }
+        if status < 200 || status >= 300 { fail rss.FeedError.HttpStatus { url: url.clone(), status } }
+        if body.len() > config.max_bytes { fail rss.FeedError.TooLarge { url: url.clone(), max_bytes: config.max_bytes } }
+        return body
+    }
+    fail rss.FeedError.TooManyRedirects { url: url.clone() }
+}
+
+/// What a failed HTTP exchange means for the feed.
+priv fn rss.fetch_error(config: rss.FeedsConfig, url: str, e: http.ClientError) -> rss.FeedError {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Connect { detail } => {
+                if detail.contains("private address") { return rss.FeedError.Blocked { url: url.clone(), reason: "its host resolves to a non-public address" } }
+                rss.FeedError.Unreachable { url: url.clone(), reason: detail.clone() }
+            },
+            .Dns { host, detail } => rss.FeedError.Unreachable { url: url.clone(), reason: "can't resolve ${host}: ${detail}" },
+            .Timeout { .. } => rss.FeedError.Unreachable { url: url.clone(), reason: "no answer within ${config.timeout_ms / 1_000} s" },
+            .Tls { detail, .. } => rss.FeedError.Unreachable { url: url.clone(), reason: "TLS: ${detail}" },
+            .InvalidUrl { detail } => rss.FeedError.Invalid { url: url.clone(), reason: detail.clone() },
+            other => rss.FeedError.Unreachable { url: url.clone(), reason: std.text.show(other) },
+        },
+        .Response { status, kind, .. } => match kind {
+            .BodyTooLarge { .. } => rss.FeedError.TooLarge { url: url.clone(), max_bytes: config.max_bytes },
+            _ => rss.FeedError.HttpStatus { url: url.clone(), status },
+        },
+    }
+}
+
+/// Whether a failed exchange was a TLS handshake the server refused for its version: it speaks
+/// only an older TLS than Blood's.
+priv fn rss.needs_older_tls(e: http.ClientError) -> bool {
+    let .Request { kind, .. } = e else { return false }
+    let .Tls { detail, .. } = kind else { return false }
+    // protocol_version (70), handshake_failure (40), insufficient_security (71).
+    detail.contains("code: 70") || detail.contains("code: 40") || detail.contains("code: 71")
+}
+
+/// One hop with `curl`, for a host that speaks only TLS 1.2: the host is resolved here, every
+/// address it has must be public, and curl connects to the first (`--resolve`), follows no
+/// redirect, and stops at `max_bytes` and `left_ms`. Answers the status, the redirect target
+/// (absolute) and the body.
+priv fn rss.curl_hop(config: rss.FeedsConfig, url: str, hop: str, left_ms: u64) -> (u16, str, Vec<u8>) needs { std.sys.Dns, std.sys.Process } fails { rss.FeedError } {
+    let parsed = (try http.parse_url(hop)).ok() ?? fail rss.FeedError.Unreachable { url: url.clone(), reason: "invalid URL" }
+    let host = parsed.host.clone()
+    let port = parsed.port
+    let addrs = std.sys.Dns.resolve(host) catch {
+        e => fail rss.FeedError.Unreachable { url: url.clone(), reason: "can't resolve ${host}: ${std.text.show(e)}" },
+    }
+    if addrs.is_empty() { fail rss.FeedError.Unreachable { url: url.clone(), reason: "can't resolve ${host}" } }
+    if !config.allow_private {
+        for a in addrs {
+            if http.is_private(a) { fail rss.FeedError.Blocked { url: url.clone(), reason: "its host resolves to a non-public address" } }
+        }
+    }
+    let addr = addrs[0].clone()
+    let pinned = if addr.contains(":") { "[${addr}]" } else { addr.clone() }
+    let secs = if left_ms < 1_000 { 1 } else { left_ms / 1_000 }
+    let cmd = std.sys.command("curl")
+    let args: Vec<str> = [
+        "-sS", "--proto", "=http,https", "--max-redirs", "0", "--compressed",
+        "--max-time", "${secs}", "--connect-timeout", "${if config.connect_ms / 1_000 < secs { config.connect_ms / 1_000 } else { secs }}",
+        "--max-filesize", "${config.max_bytes}",
+        "--resolve", "${host}:${port}:${pinned}",
+        "-H", "User-Agent: rss2mcp/${rss.VERSION}",
+        "-H", "Accept: application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+        "-w", "\n%{http_code}\n%{redirect_url}",
+        "--", hop.clone(),
+    ]
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => fail rss.FeedError.Unreachable { url: url.clone(), reason: "curl: ${std.text.show(e)}" },
+    }
+    let text = out.stdout
+    // The body, then the status and the redirect target on lines of their own.
+    let last = text.rfind("\n") ?? fail rss.FeedError.Unreachable { url: url.clone(), reason: "curl: ${out.stderr.trim()}" }
+    let before = text[0..last].clone()
+    let location = text[last + 1..text.len()].trim()
+    let second = before.rfind("\n") ?? fail rss.FeedError.Unreachable { url: url.clone(), reason: "curl: ${out.stderr.trim()}" }
+    let code = (try std.num.parse_u64(before[second + 1..before.len()].trim())).ok() ?? 0
+    if code == 0 {
+        let why = out.stderr.trim()
+        if why.contains("Maximum file size") || why.contains("maximum allowed file size") { fail rss.FeedError.TooLarge { url: url.clone(), max_bytes: config.max_bytes } }
+        if why.contains("timed out") { fail rss.FeedError.Unreachable { url: url.clone(), reason: "no answer within ${config.timeout_ms / 1_000} s" } }
+        fail rss.FeedError.Unreachable { url: url.clone(), reason: "curl: ${why}" }
+    }
+    let body = std.bytes.of_str(before[0..second]).view_of().to_vec()
+    (code.to_u16(), location, body)
+}

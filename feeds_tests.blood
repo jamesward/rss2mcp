@@ -1,0 +1,135 @@
+namespace rss
+
+/// A feed site on `listener` until cancelled: `/feed.xml` (RSS), `/atom.xml`, `/redirect` (to
+/// `/feed.xml`), `/loop` (to itself), `/missing` (404), `/down` (503), `/big` (over 5 MiB) and
+/// `/page` (an HTML page linking to `/feed.xml`).
+priv fn serve_feeds(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } {
+    loop {
+        if std.tasks.scope_cancelled() { return }
+        let r = try std.sys.Net.accept_nonblocking(listener)
+        match move r {
+            .Ok(conn) => {
+                let buf = std.bytes.Bytes.new()
+                let stop = std.sys.Clock.now() + 2_000_000_000
+                loop {
+                    let _ = try std.sys.Net.recv_upto(conn, mut buf, 65536)
+                    if std.text.from_utf8_lossy(buf.view_of()).contains("\r\n\r\n") || std.sys.Clock.now() > stop { break }
+                    std.sys.Clock.sleep(std.time.millis(2))
+                }
+                let req = std.text.from_utf8_lossy(buf.view_of())
+                let path = (req.split(" ").get_cloned(1)) ?? "/"
+                let (status, kind, body, extra) = match path {
+                    "/feed.xml" => (200u16, "application/rss+xml", RSS_FEED, ""),
+                    "/atom.xml" => (200u16, "application/atom+xml", ATOM_FEED, ""),
+                    "/redirect" => (302u16, "text/plain", "", "Location: /feed.xml\r\n"),
+                    "/loop" => (302u16, "text/plain", "", "Location: /loop\r\n"),
+                    "/down" => (503u16, "text/plain", "down", ""),
+                    "/page" => (200u16, "text/html", "<!doctype html><html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/feed.xml\"></head></html>", ""),
+                    "/big" => {
+                        let big = "<rss><channel>"
+                        for _ in 0..70_000 { big.push("<!-- padding padding padding padding padding padding padding padding padding -->") }
+                        (200u16, "application/rss+xml", big, "")
+                    },
+                    _ => (404u16, "text/plain", "missing", ""),
+                }
+                let reply = "HTTP/1.1 ${status} X\r\nContent-Type: ${kind}\r\nContent-Length: ${body.len()}\r\n${extra}Connection: close\r\n\r\n${body}"
+                let _ = try std.sys.Net.send(conn, std.bytes.of_str(reply).view_of())
+                std.sys.Net.close_quiet(move conn)
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(5)),
+        }
+    }
+}
+
+priv fn feed_site() -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let l = mcp.listen_local(0)?
+    std.sys.Net.set_nonblocking(l, true) ?? ()
+    let port = std.sys.Net.local_port(l) ?? 0
+    (l, port)
+}
+
+priv fn local_feeds() -> rss.FeedsConfig {
+    rss.FeedsConfig { allow_private: true, curl_fallback: false, backoff_ms: 60_000 }
+}
+
+priv fn read_feed(url: str) -> Result<Vec<rss.FeedItem>, rss.FeedError> needs { rss.Feeds } {
+    try rss.Feeds.items(url)
+}
+
+test "feeds: reads a feed over HTTP, follows redirects, and shares one fetch per ttl" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(local_feeds()) } {
+        let (site, port) = feed_site()?
+        defer std.sys.Net.close_quiet(move site)
+        let base = "http://127.0.0.1:${port}"
+        let (a, b, atom, redirected) = scope {
+            let server = fork { serve_feeds(site) }
+            defer std.tasks.Task.cancel(move server)
+            (read_feed("${base}/feed.xml"), read_feed("${base}/feed.xml"), read_feed("${base}/atom.xml"), read_feed("${base}/redirect"))
+        }
+        assert a?.len() == 2
+        assert b?.len() == 2
+        assert atom?[0].id == "urn:example:1"
+        assert redirected?.len() == 2
+        let stats = rss.Feeds.stats()
+        let feed = for (u, s) in stats {
+            if u == "${base}/feed.xml" { break s.clone() }
+        } else { return assert false }
+        assert feed.requests == 2
+        assert feed.fetches == 1
+        assert feed.items == 2
+        assert feed.newestItemAt == "2026-01-02T00:00:00Z"
+    }
+}
+
+test "feeds: what a feed site's failures are" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(local_feeds()) } {
+        let (site, port) = feed_site()?
+        defer std.sys.Net.close_quiet(move site)
+        let base = "http://127.0.0.1:${port}"
+        let (missing, down, looping, big, page, again) = scope {
+            let server = fork { serve_feeds(site) }
+            defer std.tasks.Task.cancel(move server)
+            let m = read_feed("${base}/missing")
+            (m, read_feed("${base}/down"), read_feed("${base}/loop"), read_feed("${base}/big"), read_feed("${base}/page"), read_feed("${base}/missing"))
+        }
+        assert missing is .Err(rss.FeedError.HttpStatus { status: 404, .. })
+        assert down is .Err(rss.FeedError.HttpStatus { status: 503, .. })
+        assert looping is .Err(rss.FeedError.TooManyRedirects { .. })
+        assert big is .Err(rss.FeedError.TooLarge { .. })
+        let .Err(p) = page else { return assert false }
+        assert p.message().ends_with("it links to ${base}/feed.xml")
+        // A failed feed backs off: the second read gets the first's error without fetching.
+        assert again is .Err(rss.FeedError.HttpStatus { status: 404, .. })
+        let stats = rss.Feeds.stats()
+        let m = for (u, s) in stats {
+            if u == "${base}/missing" { break s.clone() }
+        } else { return assert false }
+        assert m.fetches == 1
+        assert m.requests == 2
+        assert m.consecutiveFailures == 1
+        assert !m.backingOffUntil.is_empty()
+        assert m.lastError == "${base}/missing answered HTTP 404"
+    }
+}
+
+test "feeds: a host at a non-public address is refused" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(rss.FeedsConfig { curl_fallback: false }) } {
+        let (site, port) = feed_site()?
+        defer std.sys.Net.close_quiet(move site)
+        let r = scope {
+            let server = fork { serve_feeds(site) }
+            defer std.tasks.Task.cancel(move server)
+            read_feed("http://127.0.0.1:${port}/feed.xml")
+        }
+        assert r is .Err(rss.FeedError.Blocked { .. })
+    }
+}
+
+test "feeds: backoff doubles up to its ceiling" {
+    let c = rss.FeedsConfig {}
+    assert c.backoff_after(1) == 30_000
+    assert c.backoff_after(2) == 60_000
+    assert c.backoff_after(3) == 120_000
+    assert c.backoff_after(10) == 900_000
+    assert c.backoff_after(64) == 900_000
+}

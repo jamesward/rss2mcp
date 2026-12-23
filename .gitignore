@@ -20,3 +20,8 @@ dist
 
 # sibling checkouts used from source (sbt-local-deps): a developer's own, never committed
 /.local-deps
+
+# Blood
+.blood/
+flake.nix
+flake.lock

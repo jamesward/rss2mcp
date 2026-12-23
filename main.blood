@@ -1,0 +1,70 @@
+/// rss2mcp: RSS and Atom feeds as MCP Events (`feed.item.published`), plus a `get_item` tool.
+/// The MCP endpoint is the site's root, `/`; `GET /health` reports how reading feeds is going.
+namespace rss
+
+/// How often a subscription reads its feed. Feeds are pulled, so this bounds how fresh an
+/// event is.
+pub const rss.POLL_INTERVAL_MS: u64 = 60_000
+
+/// The MCP server.
+pub fn rss.server() -> mcp.Server {
+    mcp.Server {
+        info: mcp.Implementation { name: "rss2mcp", version: rss.VERSION },
+        // ChatGPT gets the draft dialect it implements, chosen by its `openai-mcp` name.
+        events_compatibility: .KnownClients,
+    }
+}
+
+/// How webhook subscriptions are granted. They're anonymous, because rss2mcp has no sign-in and
+/// its feeds are public. They're kept in memory, so a subscription lives at most 15 minutes
+/// between refreshes: after a restart, a client's next refresh resubscribes it from its cursor,
+/// and the feed replays what it missed.
+pub fn rss.webhooks() -> mcp.WebhookConfig {
+    mcp.WebhookConfig { max_ttl_ms: 900_000, default_ttl_ms: 900_000, anonymous: true }
+}
+
+/// The HTTP settings: the MCP endpoint at `/`, any `Host` (the router names the server by
+/// several), and enough workers for the push streams clients hold open.
+pub fn rss.http_config() -> mcp.HttpConfig {
+    mcp.HttpConfig { path: "/", workers: 64, allowed_hosts: ["*"] }
+}
+
+/// The port to listen on: `PORT` (Heroku sets it), else 8080.
+pub fn rss.port_from(value: Option<str>) -> u16 {
+    let .Some(s) = value else { return 8080 }
+    let n = (try std.num.parse_u64(s.trim())).ok() ?? 8080
+    if n == 0 || n > 65535 { 8080 } else { n.to_u16() }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let level = rss.level_named(std.sys.Env.var("LOG_LEVEL") ?? "")
+        let port = rss.port_from(std.sys.Env.var("PORT"))
+        provide {
+            std.tasks.Tasks = std.tasks.PoolTasks,
+            rss.JsonLog(level),
+            mcp.Sessions.Memory,
+            rss.Feeds.Http(rss.FeedsConfig { ttl_ms: rss.POLL_INTERVAL_MS }),
+            rss.Tools,
+            mcp.Resources.None,
+            mcp.Prompts.None,
+            mcp.Completions.None,
+            rss.ItemEvents(rss.POLL_INTERVAL_MS),
+            mcp.Webhooks.Memory(rss.webhooks()),
+            mcp.TokenVerifier.None,
+            rss.Routes,
+        } {
+            let hooks = rss.webhooks()
+            std.Log.log(.Info, "rss", "rss2mcp starting", [.Uint("port", port.to_u64()), .Str("version", rss.VERSION), .Uint("poll_interval_ms", rss.POLL_INTERVAL_MS), .Uint("webhook_max_ttl_ms", hooks.max_ttl_ms), .Bool("webhook_anonymous", hooks.anonymous)])
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(port), std.sys.ListenOptions {}) catch {
+                e => {
+                    std.Log.log(.Error, "rss", "Can't listen", [.Uint("port", port.to_u64()), .Str("error", std.text.show(e))])
+                    return 1
+                },
+            }
+            defer std.sys.Net.close_quiet(move listener)
+            mcp.serve_http_with(rss.server(), rss.http_config(), .None, listener)
+        }
+    }
+    0
+}
