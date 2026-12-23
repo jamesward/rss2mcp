@@ -241,3 +241,75 @@ test "rss2mcp: ChatGPT (openai-mcp) gets its dialect on a 2025 session; others d
         assert other.1.contains("\"code\":-32601")
     }
 }
+
+/// `GET /` on `port` with `headers`; answers the status, the head and the body.
+priv fn get_root(port: u16, headers: str) -> (u16, str, str) needs { std.sys.Net } {
+    let got = try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str("GET / HTTP/1.1\r\n${headers}Connection: close\r\n\r\n").view_of())?
+        let out = std.bytes.Bytes.new()
+        while std.sys.Net.recv_upto(fd, mut out, 65536)? > 0 {}
+        std.text.from_utf8_lossy(out.view_of())
+    }
+    let text = got.ok() ?? ""
+    let split = (try text.find("\r\n\r\n")).ok() ?? return (0, "", "")
+    let status = (try std.num.parse_u64(text[9..12])).ok() ?? 0
+    (status.to_u16(), text[0..split].lower(), text[split + 4..text.len()].clone())
+}
+
+test "rss2mcp: a browser's GET / is the page about the server; an MCP client's isn't" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()), rss.Routes } {
+        let listener = mcp.listen_local(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let (page, forwarded, hostile, client) = scope {
+            let server = fork {
+                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None } {
+                    mcp.serve_http_with(rss.server(), mcp.HttpConfig { path: "/", workers: 4, allowed_hosts: ["*"] }, .None, listener)
+                }
+            }
+            defer std.tasks.Task.cancel(move server)
+            (
+                get_root(port, "Host: rss2mcp.example.dev\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.8\r\n"),
+                get_root(port, "Host: localhost:8080\r\nX-Forwarded-Proto: https\r\nAccept: */*\r\n"),
+                get_root(port, "Host: <script>x</script>\r\nAccept: text/html\r\n"),
+                get_root(port, "Host: rss2mcp.example.dev\r\nAccept: text/event-stream\r\n"),
+            )
+        }
+        let (status, head, body) = page
+        assert status == 200
+        assert head.contains("content-type: text/html; charset=utf-8")
+        assert head.contains("content-security-policy: default-src 'none'")
+        assert body.contains("<title>rss2mcp")
+        assert body.contains("https://rss2mcp.example.dev/")
+        assert body.contains("claude mcp add --transport http rss2mcp https://rss2mcp.example.dev/")
+        assert body.contains("CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1")
+        assert body.contains("opencode mcp add rss2mcp --url https://rss2mcp.example.dev/")
+        assert body.contains("No Authentication")
+        assert body.contains("feed.item.published")
+        let (s2, _, b2) = forwarded
+        assert s2 == 200
+        assert b2.contains("https://localhost:8080/")
+        // A Host that isn't a host name never reaches the page: refused, or replaced.
+        let (s3, _, b3) = hostile
+        assert s3 == 400 || (s3 == 200 && b3.contains("https://rss2mcp.jamesward.dev/"))
+        assert !b3.contains("<script>x")
+        // An MCP client's GET (an event stream) is MCP's: here, without a session.
+        let (s4, _, b4) = client
+        assert s4 == 400
+        assert !b4.contains("<html")
+    }
+}
+
+test "rss2mcp: the page's URL comes from a plain host name, and its text is escaped" {
+    assert rss.base_url("rss2mcp.jamesward.dev", "") == "https://rss2mcp.jamesward.dev/"
+    assert rss.base_url("Example.COM", "") == "https://example.com/"
+    assert rss.base_url("localhost:8080", "") == "http://localhost:8080/"
+    assert rss.base_url("127.0.0.1:18080", "https") == "https://127.0.0.1:18080/"
+    assert rss.base_url("example.com", "javascript") == "https://example.com/"
+    for bad in ["", "a b", "x\"onload=\"y", "evil.com/path", "évil.com"] {
+        assert rss.base_url(bad, "") == "https://rss2mcp.jamesward.dev/"
+    }
+    assert rss.html_escape("<a href=\"x\">'&'</a>") == "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+}

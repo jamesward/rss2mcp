@@ -1,7 +1,7 @@
 rss2mcp
 -------
 
-An MCP server that turns RSS and Atom feeds into [MCP Events](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md) (`io.modelcontextprotocol/events`, SEP-3415). An agent subscribes to a feed, optionally with keywords, and gets an event for each new item. Written in [Blood](https://github.com/anomalyco/blood) on [blood-mcp](https://github.com/jamesward/blood-mcp). The MCP endpoint is the server's root, `/`.
+An MCP server that turns RSS and Atom feeds into [MCP Events](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md) (`io.modelcontextprotocol/events`, SEP-3415). An agent subscribes to a feed, optionally with keywords, and gets an event for each new item. Written in [Blood](https://github.com/anomalyco/blood) on [blood-mcp](https://github.com/jamesward/blood-mcp). The MCP endpoint is the server's root, `/`. A browser opening `/` gets a page about the server, with instructions for the agents below.
 
 ## Event type: `feed.item.published`
 
@@ -75,6 +75,14 @@ Add rss2mcp in ChatGPT's developer mode as a custom MCP server at `https://<host
 - Hookdeck showed [mcp-events-bridge](https://github.com/hookdeck/mcp-events-bridge) posting in a Work chat in ChatGPT's Android app the same day, under a task label ("Inbound email alerts >"), so it may depend on the account or on a rollout.
 
 In the server's logs, Dot subscribes with the User-Agent `openai-mcp/1.0.0` and a Work chat's task with `openai-mcp/1.0.0 (Codex)`. Deleting a Work chat's task in Tasks unsubscribes it; until then it keeps receiving events.
+
+## Using it from opencode
+
+[opencode](https://opencode.ai/) v2 (`@opencode/cli`; 1.x has no events) subscribes by push (`events/stream`) and runs an automation for each event in its background service. Add the server with `opencode mcp add rss2mcp --url https://<host>/`, then ask for a watch, for example:
+
+> Use rss2mcp to watch https://hnrss.org/newest. Each time items arrive, append each item's title and link as a line to items.md.
+
+Seen on 23 Dec 2026 with 2.6.7: the model creates the automation with `automation_create`, opencode calls `events/list` and holds an `events/stream` (User-Agent `opencode/latest/2.6.7/cli`), and each event runs the automation's prompt in the session that made it (19 items appended to a file with the free `deepseek-v4.1-flash-free` model). The first 19 events, pushed at 17:27, ran only after `opencode service restart` at 17:31; later ones ran as they arrived. `/automation` lists, pauses and deletes automations.
 
 ## Tool: `get_item`
 

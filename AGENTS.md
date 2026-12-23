@@ -19,8 +19,14 @@ This is a Blood package (`package.blood` + `.blood` files, namespace `rss`). Run
 | `feeds.blood` | Fetching (with `fetch.get`), caching, backoff, the hosts that need TLS 1.2 |
 | `item_events.blood` | The `feed.item.published` event type |
 | `tools.blood` | `get_item` |
-| `health.blood` | `GET /health`, and the request log |
+| `health.blood` | `GET /health`, the routes, and the request log |
+| `home.blood` | The page a browser gets at `/`: what rss2mcp is, and how to add it to the agents that support MCP Events |
 | `log.blood` | JSON log lines |
+
+## The page at `/`
+
+- A browser's `GET /` (one whose `Accept` lacks `text/event-stream`) gets `rss.home_page`; an MCP client's is MCP's. blood-mcp routes it to `rss.Routes`.
+- Give instructions only for agents tried with this server, and keep the caveats current: Claude Code (push), ChatGPT in Dot (webhook) and opencode v2 (push, automations). Others are named, without instructions, with a link to mcpclients.dev. Recheck the requirements against each agent's docs when changing the page.
 
 ## Webhooks
 
