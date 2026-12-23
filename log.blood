@@ -54,7 +54,8 @@ pub layer rss.JsonLog(min: std.log.Level): std.Log needs { std.sys.Stdio, std.sy
         // One line at a time: workers log concurrently.
         std.sync.Shared.with_mutex(lock) { mut n =>
             n += 1
-            let _ = try std.sys.Stdio.write_out(std.bytes.of_str(line).view_of())
+            // Standard output gone: standard error may still be read.
+            std.sys.Stdio.write_out(std.bytes.of_str(line).view_of()) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln(line.trim()) }
         }
     }
 

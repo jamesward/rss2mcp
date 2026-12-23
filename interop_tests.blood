@@ -1,0 +1,99 @@
+/// rss2mcp with other MCP clients' Events support, in a container on the host network: the
+/// TypeScript SDK's Events client (`@modelcontextprotocol/client/ext/events`) follows
+/// `feed.item.published` by poll, push and webhook from a cursor before the feed's items. Passes
+/// without running when no Docker daemon answers.
+namespace rss
+
+const TS_SDK_VERSION: str = "2.6.0"
+
+priv fn ts_image() -> str { "rss2mcp-ts-sdk:${TS_SDK_VERSION}" }
+
+priv fn ensure_ts_image() needs { testcontainers.Engine } fails { testcontainers.Error } {
+    if testcontainers.image_exists(ts_image())? { return }
+    let dockerfile = "FROM node:22-slim\nWORKDIR /app\nRUN echo '{\"name\":\"interop\",\"private\":true,\"type\":\"module\"}' > package.json && npm install --no-audit --no-fund @modelcontextprotocol/client@${TS_SDK_VERSION}\n"
+    let _ = testcontainers.build(ts_image(), [testcontainers.File { path: "Dockerfile", text: dockerfile }])?
+}
+
+const TS_EVENTS: str = """
+import http from 'node:http';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { EventsClientExtension } from '@modelcontextprotocol/client/ext/events';
+const [url, feedUrl] = process.argv.slice(1);
+let handler;
+const receiver = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const request = new Request(`http://127.0.0.1:$${receiver.address().port}$${req.url}`, {
+    method: req.method,
+    headers: Object.entries(req.headers).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]])),
+    body: Buffer.concat(chunks),
+  });
+  const response = await handler(request);
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  res.end(Buffer.from(await response.arrayBuffer()));
+});
+await new Promise((resolve) => receiver.listen(0, '127.0.0.1', resolve));
+const events = new EventsClientExtension({ webhook: { url: `http://127.0.0.1:$${receiver.address().port}/hooks` }, pollIntervalFloorMs: 200 });
+handler = events.createWebhookHandler();
+const client = new Client({ name: 'ts-events', version: '1.0.0' }, { versionNegotiation: { mode: 'auto' }, extensions: [events] });
+await client.connect(new StreamableHTTPClientTransport(new URL(url)));
+const out = [`supported $${events.supported}`];
+const listing = await events.list();
+for (const e of listing.events) out.push(`type $${e.name} $${e.delivery.join(',')}`);
+for (const delivery of ['poll', 'push', 'webhook']) {
+  const sub = await events.subscribe({ name: 'feed.item.published', arguments: { feedUrl }, delivery, cursor: '0' });
+  const titles = [];
+  for await (const e of sub) {
+    titles.push(e.data.title);
+    if (titles.length === 2) break;
+  }
+  await sub.cancel();
+  out.push(`$${delivery} $${titles.join(' / ')}`);
+}
+try {
+  await events.subscribe({ name: 'feed.item.published', arguments: { feedUrl: 'ftp://example.com/' }, delivery: 'poll' });
+} catch (e) {
+  out.push(`refused $${e.code}`);
+}
+const item = await client.callTool({ name: 'get_item', arguments: { feedUrl, itemId: 'older-guid' } });
+out.push(`get_item $${item.structuredContent.title}`);
+console.log(out.join(String.fromCharCode(10)));
+await client.close();
+receiver.close();
+process.exit(0);
+"""
+
+@timeout(ms: 900000)
+test "interop: the TypeScript SDK's Events client follows rss2mcp by poll, push and webhook" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, testcontainers.Engine.Live, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()), rss.Routes } {
+        if !testcontainers.available() { return }
+        ensure_ts_image()?
+        let (site_l, site) = feed_site()?
+        defer std.sys.Net.close_quiet(move site_l)
+        let listener = mcp.listen_local(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let spec = testcontainers.Spec {
+            image: ts_image(),
+            cmd: ["node", "--input-type=module", "-e", TS_EVENTS, "--", "http://localhost:${port}/", "http://127.0.0.1:${site}/feed.xml"],
+            network: .Host,
+            pull: .Never,
+        }
+        let run = scope {
+            let feeds = fork { serve_feeds(site_l) }
+            defer std.tasks.Task.cancel(move feeds)
+            let server = fork {
+                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None } {
+                    mcp.serve_http_with(rss.server(), rss.http_config(), .None, listener)
+                }
+            }
+            defer std.tasks.Task.cancel(move server)
+            testcontainers.with_container(spec) { c => (c.wait(180_000)?, c.logs()?) }?
+        }
+        let (code, logs) = run
+        if code != 0 || !logs.stderr.is_empty() { let _ = dbg((logs.stdout.clone(), logs.stderr.clone())) }
+        assert code == 0
+        let expected = "supported true\ntype feed.item.published poll,push,webhook\npoll Older & wiser / Newer\npush Older & wiser / Newer\nwebhook Older & wiser / Newer\nrefused -32602\nget_item Older & wiser\n"
+        assert logs.stdout == expected
+    }
+}

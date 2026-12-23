@@ -1,0 +1,183 @@
+namespace rss
+
+const SECRET: str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+
+priv fn test_hooks() -> mcp.WebhookConfig {
+    let c = rss.webhooks()
+    c.allow_http = true
+    c.allow_private = true
+    c.retry_delays_ms = [200]
+    c
+}
+
+/// A webhook receiver: echoes the challenge and keeps the event bodies whose signature
+/// verifies, until it has `count` or `wait_ms` passed.
+priv fn receive(listener: std.os.Fd, count: u64, wait_ms: u64) -> Vec<str> needs { std.sys.Net, std.sys.Clock } {
+    let out: Vec<str> = []
+    let deadline = std.sys.Clock.now() + wait_ms * 1_000_000
+    loop {
+        if std.tasks.scope_cancelled() || out.len() >= count || std.sys.Clock.now() > deadline { return out }
+        let r = try std.sys.Net.accept_nonblocking(listener)
+        match move r {
+            .Ok(conn) => {
+                let buf = std.bytes.Bytes.new()
+                let text = ""
+                let stop = std.sys.Clock.now() + 2_000_000_000
+                loop {
+                    let _ = try std.sys.Net.recv_upto(conn, mut buf, 65536)
+                    text = std.text.from_utf8_lossy(buf.view_of())
+                    let split = (try text.find("\r\n\r\n")).ok()
+                    if split is .Some(sp) {
+                        let want = (try std.num.parse_u64(header_in(text[0..sp].clone(), "content-length"))).ok() ?? 0
+                        if text.len() >= sp + 4 + want { break }
+                    }
+                    if std.sys.Clock.now() > stop { break }
+                    std.sys.Clock.sleep(std.time.millis(2))
+                }
+                let sp = (try text.find("\r\n\r\n")).ok() ?? text.len()
+                let head = text[0..sp].clone()
+                let body = if sp + 4 <= text.len() { text[sp + 4..text.len()].clone() } else { "" }
+                let delivery = mcp.WebhookDelivery { id: header_in(head, "webhook-id"), timestamp: header_in(head, "webhook-timestamp"), signature: header_in(head, "webhook-signature"), body: body.clone() }
+                let genuine = mcp.verify_webhook(SECRET, delivery, mcp.wall_ms() / 1_000)
+                let answer = if body.contains("\"type\":\"verification\"") {
+                    let v = ((try std.json.Value.parse(body)).ok() ?? std.json.Value.Null).get_view("challenge") ?? std.json.Value.Null
+                    "{\"challenge\":${v.encode()}}"
+                } else {
+                    if genuine { out.push(body.clone()) }
+                    "{}"
+                }
+                let reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.len()}\r\nConnection: close\r\n\r\n${answer}"
+                let _ = try std.sys.Net.send(conn, std.bytes.of_str(reply).view_of())
+                std.sys.Net.close_quiet(move conn)
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(5)),
+        }
+    }
+}
+
+priv fn header_in(head: str, name: str) -> str {
+    for line in head.lines() {
+        if line.lower().starts_with("${name}:") { return line[name.len() + 1..line.len()].trim() }
+    }
+    ""
+}
+
+/// What a client sees of rss2mcp, one line per step.
+priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcp.ClientIo } fails { mcp.ClientError } {
+    let c = mcp.Client.connect(mcp.ClientConfig { url: "http://localhost:${port}/" })?
+    defer c.close()
+    let out: Vec<str> = ["version ${c.version}", "events ${c.has_events()}", "top-level ${c.capabilities.contains("\"events\":{}")}"]
+    for d in c.list_events()? {
+        out.push("type ${d.name} ${std.text.join(d.delivery.map { m => m.wire() }, ",")}")
+    }
+    let feed = "http://127.0.0.1:${site}/feed.xml"
+    let args = std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)}}") ?? std.json.Value.Null
+    let now = c.poll_events(rss.EVENT_NAME, args, .None, 0)?
+    out.push("from now ${now.events.len()} cursor ${now.cursor == .Some("${1767312000000u64}")}")
+    let all = c.poll_events(rss.EVENT_NAME, args, .Some("0"), 0)?
+    out.push("since 0 ${std.text.join(all.events.map { e => e.event_id.clone() }, ",") == "${rss.event_id("older-guid")},${rss.event_id("https://example.com/newer")}"}")
+    let d = std.json.Value.parse(all.events[0].data) ?? std.json.Value.Null
+    out.push("data ${(d.get_view("title") ?? std.json.Value.Null).as_str() ?? ""} | ${(d.get_view("summary") ?? std.json.Value.Null).as_str() ?? ""}")
+    let missing = try c.poll_events(rss.EVENT_NAME, std.json.Value.parse("{\"feedUrl\":\"http://127.0.0.1:${site}/missing\"}") ?? std.json.Value.Null, .None, 0)
+    out.push("missing ${match missing { .Err(mcp.ClientError.Rpc { code, .. }) => code, _ => 0 }}")
+    let page = try c.poll_events(rss.EVENT_NAME, std.json.Value.parse("{\"feedUrl\":\"http://127.0.0.1:${site}/page\"}") ?? std.json.Value.Null, .None, 0)
+    out.push("page ${match page { .Err(mcp.ClientError.Rpc { message, .. }) => message.ends_with("it links to http://127.0.0.1:${site}/feed.xml"), _ => false }}")
+    // get_item
+    let got = c.call_tool(rss.GET_ITEM, std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)},\"itemId\":\"older-guid\"}") ?? std.json.Value.Null)?
+    let detail = std.json.Value.parse(got.structured) ?? std.json.Value.Null
+    out.push("get_item ${(detail.get_view("title") ?? std.json.Value.Null).as_str() ?? ""} | ${(detail.get_view("summary") ?? std.json.Value.Null).as_str() ?? ""}")
+    let gone = c.call_tool(rss.GET_ITEM, std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)},\"itemId\":\"nope\"}") ?? std.json.Value.Null)?
+    out.push("get_item gone ${gone.is_error == .Some(true)} ${mcp.content_text(gone)}")
+    // Push, from a cursor.
+    let pushed: Vec<str> = []
+    c.stream_events(rss.EVENT_NAME, args, .Some("0"), 1_000, { sig =>
+        if sig is .Event { occurrence } { pushed.push(occurrence.event_id.clone()) }
+        pushed.len() < 2
+    })?
+    out.push("push ${pushed.len()}")
+    // Webhook, from a cursor.
+    let grant = c.subscribe_webhook(rss.EVENT_NAME, args, hook, SECRET, .Some("0"), .None)?
+    out.push("webhook ${grant.id.starts_with("sub_")} ${grant.refresh_before.len() > 0}")
+    out
+}
+
+test "rss2mcp: discovery, poll, push, webhook, get_item and health over HTTP" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()), rss.Routes } {
+        let (hooks, hook_port) = feed_site()?
+        defer std.sys.Net.close_quiet(move hooks)
+        let (site_l, site) = feed_site()?
+        defer std.sys.Net.close_quiet(move site_l)
+        let listener = mcp.listen_local(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let (seen, delivered, health) = scope {
+            let feeds = fork { serve_feeds(site_l) }
+            defer std.tasks.Task.cancel(move feeds)
+            let server = fork {
+                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None } {
+                    mcp.serve_http_with(rss.server(), mcp.HttpConfig { path: "/", workers: 8, allowed_hosts: ["*"] }, .None, listener)
+                }
+            }
+            defer std.tasks.Task.cancel(move server)
+            let receiver = fork { receive(hooks, 2, 15_000) }
+            let seen = provide { mcp.InputHandler.None, http.TlsNone, http.DnsLookup } { try session(port, site, "http://127.0.0.1:${hook_port}/in") }
+            let delivered = std.tasks.Task.join_ok(move receiver)
+            let health = (try std.json.Value.parse(rss.health_http(port))).ok() ?? std.json.Value.Null
+            (seen, delivered, health)
+        }
+        let lines = match seen {
+            .Ok(s) => s,
+            .Err(e) => {
+                let _ = dbg(std.text.show(e))
+                return assert false
+            },
+        }
+        let _ = dbg(lines.clone())
+        let expected: Vec<str> = [
+            "version 2026-07-28",
+            "events true",
+            "top-level true",
+            "type feed.item.published poll,push,webhook",
+            "from now 0 cursor true",
+            "since 0 true",
+            "data Older & wiser | Hello ZIO",
+            "missing -32602",
+            "page true",
+            "get_item Older & wiser | Hello ZIO",
+            "get_item gone true http://127.0.0.1:${site}/feed.xml no longer lists the item nope",
+            "push 2",
+            "webhook true true",
+        ]
+        assert lines == expected
+        assert delivered.len() == 2
+        let first = std.json.Value.parse(delivered[0])?
+        assert first.get("name")?.as_str() == .Some(rss.EVENT_NAME)
+        assert first.get("data")?.get("itemId")?.as_str() == .Some("older-guid")
+        assert health.get("status")?.as_str() == .Some("ok")
+        assert health.get("webhookSubscriptions")?.as_u64() == .Some(1)
+        let feeds = health.get("feeds")?
+        let f = for i in 0..feeds.len() {
+            let x = feeds.at(i)?
+            if x.get("feed")?.as_str() == .Some("http://127.0.0.1:${site}/feed.xml") { break x }
+        } else { return assert false }
+        assert f.get("webhookSubscriptions")?.as_u64() == .Some(1)
+        assert f.get("fetches")?.as_u64() == .Some(1)
+        // The health page never shows a callback URL.
+        assert !health.encode().contains("/in")
+    }
+}
+
+/// `GET /health` on the server at `port`.
+priv fn rss.health_http(port: u16) -> str needs { std.sys.Net } {
+    let got = try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str("GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").view_of())?
+        let out = std.bytes.Bytes.new()
+        while std.sys.Net.recv_upto(fd, mut out, 65536)? > 0 {}
+        std.text.from_utf8_lossy(out.view_of())
+    }
+    let text = got.ok() ?? ""
+    let split = (try text.find("\r\n\r\n")).ok() ?? return ""
+    text[split + 4..text.len()].clone()
+}

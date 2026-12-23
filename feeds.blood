@@ -4,6 +4,7 @@
 /// `max_backoff_ms`; meanwhile its readers get the last error.
 namespace rss
 
+@derive(Copy)
 pub struct rss.FeedsConfig {
     pub max_bytes: u64 = 5_242_880
     pub max_redirects: u64 = 5

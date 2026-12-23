@@ -76,7 +76,7 @@ test "item events: what a feed failure is for a new subscription and for one wit
     let u = FEED_URL
     let status = rss.FeedError.HttpStatus { url: u.clone(), status: 404 }
     assert rss.event_error(true, status) is mcp.EventError.InvalidParams { .. }
-    assert rss.event_error(false, status.clone()) is mcp.EventError.Upstream { .. }
+    assert rss.event_error(false, status) is mcp.EventError.Upstream { .. }
     assert rss.event_error(true, rss.FeedError.HttpStatus { url: u.clone(), status: 503 }) is mcp.EventError.Upstream { .. }
     assert rss.event_error(true, rss.FeedError.Blocked { url: u.clone(), reason: "private" }) is mcp.EventError.Forbidden { .. }
     assert rss.event_error(true, rss.FeedError.Unreachable { url: u.clone(), reason: "timeout" }) is mcp.EventError.Upstream { .. }
