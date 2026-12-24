@@ -5,8 +5,8 @@ Lock {
       url: "https://github.com/jamesward/blood-feed"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "d8aeae6d7ce4616d38ba93c7f1a7a463f13a8bc4"
-      hash: "blake3:25e60b0aa6c4a5c31ed1cbfee017b4cca656f75290248b21a3dba8aa9fff1ac4"
+      commit: "f9697b917510026e25ed0b3937694dc000380125"
+      hash: "blake3:11b4cbf0015ba6356e892915812b29a7e8b080efc5459807a5b5b507a4dd27dd"
       deps: ["html", "http", "xml"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
@@ -25,8 +25,8 @@ Lock {
       url: "https://github.com/jamesward/blood-html"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "68ede846605f5e6576fed87e44a55e4814c352bc"
-      hash: "blake3:aab57519b2a2463a201380857f81aff0fbf1db99f7813d9183577c5f27962d01"
+      commit: "673fc715bc1537e09a845dbcbe01235be03e7e6c"
+      hash: "blake3:b3a4c56dd5a76f031f64e9ddd0af572891d46a2f60311c5db51e0900c306aae3"
     }
     LockedDep {
       name: "http"
