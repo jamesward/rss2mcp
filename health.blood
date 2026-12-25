@@ -104,7 +104,7 @@ pub layer rss.Site.Live: rss.Site needs { rss.Feeds, mcp.Webhooks } {
 /// The site's routes and the request log, on each reactor thread.
 pub layer rss.Routes: mcp.Routes needs { rss.Feeds, mcp.Webhooks, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     fn serve(r: mcp.Reactor) {
-        provide { rss.Site.Live, rss.Site.App, http.Exchange.FromApp, rss.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor(r) }
+        provide { rss.Site.Live, rss.Site.Http.App, http.Exchange.FromApp, rss.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor(r) }
     }
 }
 
