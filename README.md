@@ -111,6 +111,8 @@ blood run rss.main                 # serves http://localhost:8080/ (set PORT to 
 blood build rss.main -o bin/rss    # the executable the Heroku buildpack builds
 ```
 
+With Nix, `flake.nix` (from [blood-nix](https://github.com/grisetio/blood-nix)) uses the Blood that `package.blood` pins: `nix build` builds and tests `result/bin/rss`, and `nix develop` opens a shell with `blood` and the packages in `package.lock`, so `blood test` works offline. `blood check` refuses the `result` link that `nix build` leaves in the package, so delete it afterwards or build with `nix build --no-link`.
+
 `GET /health` always answers `200` with JSON: each feed read in the last hour (its URL without the query), its live webhook subscriptions, and how reading it has gone since the server started (requests, HTTP fetches, failures, failures in a row, a backoff in progress, the last fetch's time, duration and error, and the items it found). It shows no callback URLs or subscription arguments.
 
 Logs are JSON, one object per line on standard output. `LOG_LEVEL=DEBUG` adds every feed check and each HTTP hop of a feed fetch; [AGENTS.md](AGENTS.md) lists what is logged.
