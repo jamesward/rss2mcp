@@ -23,5 +23,3 @@ dist
 
 # Blood
 .blood/
-flake.nix
-flake.lock
