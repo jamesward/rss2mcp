@@ -96,14 +96,14 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
         let first = true
         let give_up = std.sys.Clock.now() + (config.timeout_ms + 5_000) * 1_000_000
         loop {
-            let now = mcp.wall_ms()
+            let now = mcpx.wall_ms()
             let counted = first
             first = false
             let plan = std.sync.Shared.with_mutex(state) { mut s =>
                 let e = s.feeds.remove(url) ?? FeedEntry {}
                 if counted {
                     e.stats.requests += 1
-                    e.stats.lastRequestAt = mcp.rfc3339_ms(now)
+                    e.stats.lastRequestAt = mcpx.rfc3339_ms(now)
                     e.requested_at = now
                 }
                 let plan = if e.fetched_at > 0 && now < e.fetched_at + config.ttl_ms {
@@ -127,12 +127,12 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                     std.sys.Clock.sleep(std.time.millis(25))
                 },
                 .Fetch => {
-                    let started = mcp.wall_ms()
+                    let started = mcpx.wall_ms()
                     let before = std.sync.Shared.with_mutex(state) { mut s => s.tls12.clone() }
                     let tls12 = before.clone()
                     let got = try rss.fetch_feed(config, url, mut tls12)
-                    let took = mcp.wall_ms() - started
-                    let done = mcp.wall_ms()
+                    let took = mcpx.wall_ms() - started
+                    let done = mcpx.wall_ms()
                     // What this fetch learned: hosts that need TLS 1.2, and hosts that no longer do.
                     let gone: Vec<str> = []
                     for h in before {
@@ -146,7 +146,7 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                         let e = s.feeds.remove(url) ?? FeedEntry {}
                         e.fetching = false
                         e.stats.fetches += 1
-                        e.stats.lastFetchAt = mcp.rfc3339_ms(started)
+                        e.stats.lastFetchAt = mcpx.rfc3339_ms(started)
                         e.stats.lastFetchMs = took
                         match got {
                             .Ok(items) => {
@@ -155,11 +155,11 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                                 e.error = .None
                                 e.retry_at = 0
                                 e.stats.consecutiveFailures = 0
-                                e.stats.lastSuccessAt = mcp.rfc3339_ms(started)
+                                e.stats.lastSuccessAt = mcpx.rfc3339_ms(started)
                                 e.stats.lastError = ""
                                 e.stats.backingOffUntil = ""
                                 e.stats.items = items.len()
-                                e.stats.newestItemAt = if items.is_empty() { "" } else { mcp.rfc3339_ms(items[0].published) }
+                                e.stats.newestItemAt = if items.is_empty() { "" } else { mcpx.rfc3339_ms(items[0].published) }
                             },
                             .Err(err) => {
                                 e.stats.failures += 1
@@ -167,7 +167,7 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                                 e.stats.lastError = err.message()
                                 e.error = .Some(err.clone())
                                 e.retry_at = done + config.backoff_after(e.stats.consecutiveFailures)
-                                e.stats.backingOffUntil = mcp.rfc3339_ms(e.retry_at)
+                                e.stats.backingOffUntil = mcpx.rfc3339_ms(e.retry_at)
                                 // A failure isn't cached: the backoff decides when to try again.
                                 e.fetched_at = 0
                             },
@@ -184,7 +184,7 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
     }
 
     fn stats() -> Vec<(str, rss.FeedStats)> {
-        let now = mcp.wall_ms()
+        let now = mcpx.wall_ms()
         std.sync.Shared.with_mutex(state) { mut s =>
             let stale: Vec<str> = []
             let out: Vec<(str, rss.FeedStats)> = []
@@ -238,7 +238,7 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) ->
     let parsed = try rss.parse_feed(url, r.body.clone())
     match parsed {
         .Ok(items) => {
-            let newest = if items.is_empty() { "-" } else { mcp.rfc3339_ms(items[0].published) }
+            let newest = if items.is_empty() { "-" } else { mcpx.rfc3339_ms(items[0].published) }
             std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", url), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("tls12", r.tls12)])
             items
         },

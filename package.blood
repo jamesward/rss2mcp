@@ -5,10 +5,13 @@ Package {
     entry: "rss.main"
     deps: [
         Dep {
-            name: "mcp",
+            name: "mcpx",
             source: .Git { url: "https://github.com/jamesward/blood-mcp", branch: "main" },
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio],
         }
+        Dep { name: "html", source: .Blood, caps: [] }
+        Dep { name: "jsonrpc", source: .Blood, caps: [] }
+        Dep { name: "mcp", source: .Blood, caps: [] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep {
@@ -38,6 +41,6 @@ Package {
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-        Grant { via: ["mcp", "jose"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["mcpx", "jose"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

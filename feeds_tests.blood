@@ -42,7 +42,7 @@ priv fn serve_feeds(listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } {
 }
 
 priv fn feed_site() -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoError } {
-    let l = mcp.listen_local(0)?
+    let l = mcpx.listen_local(0)?
     std.sys.Net.set_nonblocking(l, true) ?? ()
     let port = std.sys.Net.local_port(l) ?? 0
     (l, port)

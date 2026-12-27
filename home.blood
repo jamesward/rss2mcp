@@ -106,14 +106,14 @@ pub fn rss.base_url(host: str, forwarded_proto: str) -> str {
     """)
 pub struct rss.HomePage {
     /// The server's URL.
-    base: whatwg.Url
+    base: html.Url
     /// The watch to ask for.
     prompt: str
 }
 
 /// The page, for a server at `base` (as `rss.base_url` gives it).
 pub fn rss.home_page(base: str) -> str {
-    let url = whatwg.Url.parse(base) ?? whatwg.Url.parse("https://rss2mcp.jamesward.dev/") ?? return ""
+    let url = html.Url.parse(base) ?? html.Url.parse("https://rss2mcp.jamesward.dev/") ?? return ""
     let prompt = "Use rss2mcp to watch https://hnrss.org/newest. Each time items arrive, post a message here with each item's title and link."
     whatwg.render_page(rss.HomePage { base: url, prompt }).into_str()
 }

@@ -7,8 +7,8 @@ namespace rss
 pub const rss.POLL_INTERVAL_MS: u64 = 60_000
 
 /// The MCP server.
-pub fn rss.server() -> mcp.Server {
-    mcp.Server {
+pub fn rss.server() -> mcpx.Server {
+    mcpx.Server {
         info: mcp.Implementation { name: "rss2mcp", version: rss.VERSION },
         // ChatGPT gets the draft dialect it implements, chosen by its `openai-mcp` name.
         events_compatibility: .KnownClients,
@@ -19,15 +19,15 @@ pub fn rss.server() -> mcp.Server {
 /// its feeds are public. They're kept in memory, so a subscription lives at most 15 minutes
 /// between refreshes: after a restart, a client's next refresh resubscribes it from its cursor,
 /// and the feed replays what it missed.
-pub fn rss.webhooks() -> mcp.WebhookConfig {
-    mcp.WebhookConfig { max_ttl_ms: 900_000, default_ttl_ms: 900_000, anonymous: true }
+pub fn rss.webhooks() -> mcpx.WebhookConfig {
+    mcpx.WebhookConfig { max_ttl_ms: 900_000, default_ttl_ms: 900_000, anonymous: true }
 }
 
 /// The HTTP settings: the MCP endpoint at `/`, any `Host` (the router names the server by
 /// several), and four reactor threads. Workers run tool calls; open streams and idle
 /// connections hold none.
-pub fn rss.http_config() -> mcp.HttpConfig {
-    mcp.HttpConfig { path: "/", workers: 16, reactors: 4, allowed_hosts: ["*"] }
+pub fn rss.http_config() -> mcpx.HttpConfig {
+    mcpx.HttpConfig { path: "/", workers: 16, reactors: 4, allowed_hosts: ["*"] }
 }
 
 /// The listen backlog: room for a burst of new connections while the poller accepts them.
@@ -47,15 +47,15 @@ pub fn main() -> u8 {
         provide {
             std.tasks.Tasks = std.tasks.PoolTasks,
             rss.JsonLog(level),
-            mcp.Sessions.Memory,
+            mcpx.Sessions.Memory,
             rss.Feeds.Http(rss.FeedsConfig { ttl_ms: rss.POLL_INTERVAL_MS }),
             rss.Tools,
-            mcp.Resources.None,
-            mcp.Prompts.None,
-            mcp.Completions.None,
+            mcpx.Resources.None,
+            mcpx.Prompts.None,
+            mcpx.Completions.None,
             rss.ItemEvents(rss.POLL_INTERVAL_MS),
-            mcp.Webhooks.Memory(rss.webhooks()),
-            mcp.TokenVerifier.None,
+            mcpx.Webhooks.Memory(rss.webhooks()),
+            mcpx.TokenVerifier.None,
             rss.Routes,
         } {
             let hooks = rss.webhooks()
@@ -67,7 +67,7 @@ pub fn main() -> u8 {
                 },
             }
             defer std.sys.Net.close_quiet(move listener)
-            mcp.serve_http_with(rss.server(), rss.http_config(), .None, listener)
+            mcpx.serve_http_with(rss.server(), rss.http_config(), .None, listener)
         }
     }
     0

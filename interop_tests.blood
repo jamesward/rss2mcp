@@ -65,12 +65,12 @@ process.exit(0);
 
 @timeout(ms: 900000)
 test "interop: the TypeScript SDK's Events client follows rss2mcp by poll, push and webhook" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, testcontainers.Engine.Live, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()) } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, testcontainers.Engine.Live, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
         if !testcontainers.should_run()? { return }
         ensure_ts_image()?
         let (site_l, site) = feed_site()?
         defer std.sys.Net.close_quiet(move site_l)
-        let listener = mcp.listen_local(0)?
+        let listener = mcpx.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
         let spec = testcontainers.Spec {
@@ -83,8 +83,8 @@ test "interop: the TypeScript SDK's Events client follows rss2mcp by poll, push 
             let feeds = fork { serve_feeds(site_l) }
             defer std.tasks.Task.cancel(move feeds)
             let server = fork {
-                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None, rss.Routes } {
-                    mcp.serve_http_with(rss.server(), rss.http_config(), .None, listener)
+                provide { mcpx.Resources.None, mcpx.Prompts.None, mcpx.Completions.None, mcpx.TokenVerifier.None, rss.Routes } {
+                    mcpx.serve_http_with(rss.server(), rss.http_config(), .None, listener)
                 }
             }
             defer std.tasks.Task.cancel(move server)

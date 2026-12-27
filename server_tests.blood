@@ -2,7 +2,7 @@ namespace rss
 
 const SECRET: str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
 
-priv fn test_hooks() -> mcp.WebhookConfig {
+priv fn test_hooks() -> mcpx.WebhookConfig {
     let c = rss.webhooks()
     c.allow_http = true
     c.allow_private = true
@@ -37,8 +37,8 @@ priv fn receive(listener: std.os.Fd, count: u64, wait_ms: u64) -> Vec<str> needs
                 let sp = (try text.find("\r\n\r\n")).ok() ?? text.len()
                 let head = text[0..sp].clone()
                 let body = if sp + 4 <= text.len() { text[sp + 4..text.len()].clone() } else { "" }
-                let delivery = mcp.WebhookDelivery { id: header_in(head, "webhook-id"), timestamp: header_in(head, "webhook-timestamp"), signature: header_in(head, "webhook-signature"), body: body.clone() }
-                let genuine = mcp.verify_webhook(SECRET, delivery, mcp.wall_ms() / 1_000)
+                let delivery = mcpx.WebhookDelivery { id: header_in(head, "webhook-id"), timestamp: header_in(head, "webhook-timestamp"), signature: header_in(head, "webhook-signature"), body: body.clone() }
+                let genuine = mcpx.verify_webhook(SECRET, delivery, mcpx.wall_ms() / 1_000)
                 let answer = if body.contains("\"type\":\"verification\"") {
                     let v = ((try std.json.Value.parse(body)).ok() ?? std.json.Value.Null).get_view("challenge") ?? std.json.Value.Null
                     "{\"challenge\":${v.encode()}}"
@@ -63,8 +63,8 @@ priv fn header_in(head: str, name: str) -> str {
 }
 
 /// What a client sees of rss2mcp, one line per step.
-priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcp.ClientIo } fails { mcp.ClientError } {
-    let c = mcp.Client.connect(mcp.ClientConfig { url: "http://localhost:${port}/" })?
+priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcpx.ClientIo } fails { mcpx.ClientError } {
+    let c = mcpx.Client.connect(mcpx.ClientConfig { url: "http://localhost:${port}/" })?
     defer c.close()
     let out: Vec<str> = ["version ${c.version}", "events ${c.has_events()}", "top-level ${c.capabilities.contains("\"events\":{}")}"]
     for d in c.list_events()? {
@@ -79,15 +79,15 @@ priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcp.ClientI
     let d = std.json.Value.parse(all.events[0].data) ?? std.json.Value.Null
     out.push("data ${(d.get_view("title") ?? std.json.Value.Null).as_str() ?? ""} | ${(d.get_view("summary") ?? std.json.Value.Null).as_str() ?? ""}")
     let missing = try c.poll_events(rss.EVENT_NAME, std.json.Value.parse("{\"feedUrl\":\"http://127.0.0.1:${site}/missing\"}") ?? std.json.Value.Null, .None, 0)
-    out.push("missing ${match missing { .Err(mcp.ClientError.Rpc { code, .. }) => code, _ => 0 }}")
+    out.push("missing ${match missing { .Err(mcpx.ClientError.Rpc { error }) => error.code, _ => 0 }}")
     let page = try c.poll_events(rss.EVENT_NAME, std.json.Value.parse("{\"feedUrl\":\"http://127.0.0.1:${site}/page\"}") ?? std.json.Value.Null, .None, 0)
-    out.push("page ${match page { .Err(mcp.ClientError.Rpc { message, .. }) => message.ends_with("it links to http://127.0.0.1:${site}/feed.xml"), _ => false }}")
+    out.push("page ${match page { .Err(mcpx.ClientError.Rpc { error }) => error.message.ends_with("it links to http://127.0.0.1:${site}/feed.xml"), _ => false }}")
     // get_item
     let got = c.call_tool(rss.GET_ITEM, std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)},\"itemId\":\"older-guid\"}") ?? std.json.Value.Null)?
     let detail = std.json.Value.parse(got.structured) ?? std.json.Value.Null
     out.push("get_item ${(detail.get_view("title") ?? std.json.Value.Null).as_str() ?? ""} | ${(detail.get_view("summary") ?? std.json.Value.Null).as_str() ?? ""}")
     let gone = c.call_tool(rss.GET_ITEM, std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)},\"itemId\":\"nope\"}") ?? std.json.Value.Null)?
-    out.push("get_item gone ${gone.is_error == .Some(true)} ${mcp.content_text(gone)}")
+    out.push("get_item gone ${gone.is_error == .Some(true)} ${mcpx.content_text(gone)}")
     // Push, from a cursor.
     let pushed: Vec<str> = []
     c.stream_events(rss.EVENT_NAME, args, .Some("0"), 1_000, { sig =>
@@ -102,25 +102,25 @@ priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcp.ClientI
 }
 
 test "rss2mcp: discovery, poll, push, webhook, get_item and health over HTTP" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()) } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
         let (hooks, hook_port) = feed_site()?
         defer std.sys.Net.close_quiet(move hooks)
         let (site_l, site) = feed_site()?
         defer std.sys.Net.close_quiet(move site_l)
-        let listener = mcp.listen_local(0)?
+        let listener = mcpx.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
         let (seen, delivered, health) = scope {
             let feeds = fork { serve_feeds(site_l) }
             defer std.tasks.Task.cancel(move feeds)
             let server = fork {
-                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None, rss.Routes } {
-                    mcp.serve_http_with(rss.server(), mcp.HttpConfig { path: "/", workers: 8, allowed_hosts: ["*"] }, .None, listener)
+                provide { mcpx.Resources.None, mcpx.Prompts.None, mcpx.Completions.None, mcpx.TokenVerifier.None, rss.Routes } {
+                    mcpx.serve_http_with(rss.server(), mcpx.HttpConfig { path: "/", workers: 8, allowed_hosts: ["*"] }, .None, listener)
                 }
             }
             defer std.tasks.Task.cancel(move server)
             let receiver = fork { receive(hooks, 2, 15_000) }
-            let seen = provide { mcp.InputHandler.None, http.TlsNone, http.DnsLookup } { try session(port, site, "http://127.0.0.1:${hook_port}/in") }
+            let seen = provide { mcpx.InputHandler.None, http.TlsNone, http.DnsLookup } { try session(port, site, "http://127.0.0.1:${hook_port}/in") }
             let delivered = std.tasks.Task.join_ok(move receiver)
             let health = (try std.json.Value.parse(rss.health_http(port))).ok() ?? std.json.Value.Null
             (seen, delivered, health)
@@ -218,15 +218,15 @@ priv fn session_header(port: u16, agent: str) -> str needs { std.sys.Net } {
 }
 
 test "rss2mcp: ChatGPT (openai-mcp) gets its dialect on a 2025 session; others don't" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()) } {
-        let listener = mcp.listen_local(0)?
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+        let listener = mcpx.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
         let list = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"events/list\",\"params\":{}}"
         let (chatgpt, other) = scope {
             let server = fork {
-                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None, rss.Routes } {
-                    mcp.serve_http_with(rss.server(), rss.http_config(), .None, listener)
+                provide { mcpx.Resources.None, mcpx.Prompts.None, mcpx.Completions.None, mcpx.TokenVerifier.None, rss.Routes } {
+                    mcpx.serve_http_with(rss.server(), rss.http_config(), .None, listener)
                 }
             }
             defer std.tasks.Task.cancel(move server)
@@ -259,14 +259,14 @@ priv fn get_root(port: u16, headers: str) -> (u16, str, str) needs { std.sys.Net
 }
 
 test "rss2mcp: a browser's GET / is the page about the server; an MCP client's isn't" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcp.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcp.Webhooks.Memory(test_hooks()) } {
-        let listener = mcp.listen_local(0)?
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+        let listener = mcpx.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
         let (page, forwarded, hostile, client) = scope {
             let server = fork {
-                provide { mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.TokenVerifier.None, rss.Routes } {
-                    mcp.serve_http_with(rss.server(), mcp.HttpConfig { path: "/", workers: 4, allowed_hosts: ["*"] }, .None, listener)
+                provide { mcpx.Resources.None, mcpx.Prompts.None, mcpx.Completions.None, mcpx.TokenVerifier.None, rss.Routes } {
+                    mcpx.serve_http_with(rss.server(), mcpx.HttpConfig { path: "/", workers: 4, allowed_hosts: ["*"] }, .None, listener)
                 }
             }
             defer std.tasks.Task.cancel(move server)

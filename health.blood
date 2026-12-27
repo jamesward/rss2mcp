@@ -50,10 +50,10 @@ pub struct rss.HealthReport {
 }
 
 /// The report, from the feeds' stats and the live webhook subscriptions.
-pub fn rss.health_report() -> rss.HealthReport needs { rss.Feeds, mcp.Webhooks } {
+pub fn rss.health_report() -> rss.HealthReport needs { rss.Feeds, mcpx.Webhooks } {
     let subs: Map<str, u64> = Map.new()
     let total: u64 = 0
-    for w in mcp.Webhooks.list() {
+    for w in mcpx.Webhooks.list() {
         if w.name != rss.EVENT_NAME { continue }
         let args = std.json.Value.parse(w.arguments) ?? std.json.Value.Null
         let url = (args.get_view("feedUrl") ?? std.json.Value.Null).as_str() ?? continue
@@ -86,7 +86,7 @@ pub service rss.Site {
     fn home(host: Option<str>, proto: Option<str>) -> http.Response
 }
 
-pub layer rss.Site.Live: rss.Site needs { rss.Feeds, mcp.Webhooks } {
+pub layer rss.Site.Live: rss.Site needs { rss.Feeds, mcpx.Webhooks } {
     fn health() -> http.Response {
         http.Response { status: 200u16, content_type: "application/json", headers: "", body: http.Body.Text(std.json.encode(rss.health_report())) }
     }
@@ -102,9 +102,9 @@ pub layer rss.Site.Live: rss.Site needs { rss.Feeds, mcp.Webhooks } {
 }
 
 /// The site's routes and the request log, on each reactor thread.
-pub layer rss.Routes: mcp.Routes needs { rss.Feeds, mcp.Webhooks, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    fn serve(r: mcp.Reactor) {
-        provide { rss.Site.Live, rss.Site.Http.App, http.Exchange.FromApp, rss.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor(r) }
+pub layer rss.Routes: mcpx.Routes needs { rss.Feeds, mcpx.Webhooks, std.Log, mcpx.Features, mcpx.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    fn serve(r: mcpx.Reactor) {
+        provide { rss.Site.Live, rss.Site.Http.App, http.Exchange.FromApp, rss.RequestLog, http.WorkerHandler.None } { mcpx.serve_reactor(r) }
     }
 }
 

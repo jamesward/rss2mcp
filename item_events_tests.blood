@@ -16,7 +16,7 @@ priv fn everything() -> rss.FeedSubscription { rss.FeedSubscription { feedUrl: F
 
 priv fn cur(m: u64) -> Option<str> { .Some("${at(m)}") }
 
-priv fn ids(batch: mcp.EventBatch) -> Vec<str> { batch.events.map { e => e.event_id.clone() } }
+priv fn ids(batch: mcpx.EventBatch) -> Vec<str> { batch.events.map { e => e.event_id.clone() } }
 
 test "item events: with no cursor, the newest item's position and no events; an empty feed is now" {
     let b = rss.since(everything(), three(), .None, .None, 100, at(10))
@@ -75,14 +75,14 @@ test "item events: a foreign cursor, or one days ahead of the clock, restarts an
 test "item events: what a feed failure is for a new subscription and for one with a cursor" {
     let u = FEED_URL
     let status = rss.FeedError.HttpStatus { url: u.clone(), status: 404 }
-    assert rss.event_error(true, status) is mcp.EventError.InvalidParams { .. }
-    assert rss.event_error(false, status) is mcp.EventError.Upstream { .. }
-    assert rss.event_error(true, rss.FeedError.HttpStatus { url: u.clone(), status: 503 }) is mcp.EventError.Upstream { .. }
-    assert rss.event_error(true, rss.FeedError.Blocked { url: u.clone(), reason: "private" }) is mcp.EventError.Forbidden { .. }
-    assert rss.event_error(true, rss.FeedError.Unreachable { url: u.clone(), reason: "timeout" }) is mcp.EventError.Upstream { .. }
-    assert rss.event_error(true, rss.FeedError.Unparseable { url: u.clone(), reason: "html" }) is mcp.EventError.InvalidParams { .. }
-    assert rss.event_error(true, rss.FeedError.Undated { url: u.clone(), items: 3 }) is mcp.EventError.InvalidParams { .. }
-    assert rss.event_error(false, rss.FeedError.Undated { url: u.clone(), items: 3 }) is mcp.EventError.Upstream { .. }
+    assert rss.event_error(true, status) is mcpx.EventError.InvalidParams { .. }
+    assert rss.event_error(false, status) is mcpx.EventError.Upstream { .. }
+    assert rss.event_error(true, rss.FeedError.HttpStatus { url: u.clone(), status: 503 }) is mcpx.EventError.Upstream { .. }
+    assert rss.event_error(true, rss.FeedError.Blocked { url: u.clone(), reason: "private" }) is mcpx.EventError.Forbidden { .. }
+    assert rss.event_error(true, rss.FeedError.Unreachable { url: u.clone(), reason: "timeout" }) is mcpx.EventError.Upstream { .. }
+    assert rss.event_error(true, rss.FeedError.Unparseable { url: u.clone(), reason: "html" }) is mcpx.EventError.InvalidParams { .. }
+    assert rss.event_error(true, rss.FeedError.Undated { url: u.clone(), items: 3 }) is mcpx.EventError.InvalidParams { .. }
+    assert rss.event_error(false, rss.FeedError.Undated { url: u.clone(), items: 3 }) is mcpx.EventError.Upstream { .. }
     assert rss.FeedError.HttpStatus { url: u.clone(), status: 503 }.transient()
     assert rss.FeedError.HttpStatus { url: u.clone(), status: 429 }.transient()
     assert !rss.FeedError.HttpStatus { url: u.clone(), status: 404 }.transient()
@@ -96,6 +96,6 @@ test "item events: arguments are checked" {
     assert s.feedUrl == "https://example.com/feed"
     assert s.keywords == .Some(["zio"])
     for bad in ["{}", "{\"feedUrl\":\"ftp://x/\"}", "{\"feedUrl\":\"https://example.com/\",\"keywords\":[\" \"]}", "{\"feedUrl\":7}"] {
-        assert (try rss.subscription_of(std.json.Value.parse(bad)?)) is .Err(mcp.EventError.InvalidParams { .. })
+        assert (try rss.subscription_of(std.json.Value.parse(bad)?)) is .Err(mcpx.EventError.InvalidParams { .. })
     }
 }
