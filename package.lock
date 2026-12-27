@@ -5,8 +5,8 @@ Lock {
       url: "https://github.com/jamesward/blood-feed"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "ba8cb10e3638296054e4ff10a9314b279f2a2926"
-      hash: "blake3:f992c1075c44054c62d8124f82abc2d4b376a2c3e9f03c53cb3dc1fbf290c809"
+      commit: "9811f7c3124620b4526bfd3a4019baf8357af93f"
+      hash: "blake3:13ff952d8ba207724776905e62f3b3fe4881d2cbf53ef187e4bfa08ff3a82981"
       deps: ["http", "whatwg", "xml"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
