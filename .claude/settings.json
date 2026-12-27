@@ -1,6 +1,7 @@
 {
   "enabledMcpjsonServers": [
     "heroku-ops",
-    "skills"
+    "skills",
+    "blood-skill"
   ]
 }

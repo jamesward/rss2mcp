@@ -13,19 +13,9 @@ pub fn rss.level_named(name: str) -> std.log.Level {
     }
 }
 
-priv fn rss.level_label(level: std.log.Level) -> str {
-    match level {
-        .Trace => "TRACE",
-        .Debug => "DEBUG",
-        .Info => "INFO",
-        .Warn => "WARN",
-        .Error => "ERROR",
-    }
-}
-
 /// One log line, without its newline.
 pub fn rss.log_line(at: str, level: std.log.Level, target: str, msg: str, fields: [std.log.Field]) -> str {
-    let out = "{\"timestamp\":${std.json.encode(at)},\"level\":\"${rss.level_label(level)}\""
+    let out = "{\"timestamp\":${std.json.encode(at)},\"level\":\"${level.as_str().upper()}\""
     if !target.is_empty() { out.push(",\"target\":${std.json.encode(target)}") }
     out.push(",\"message\":${std.json.encode(msg)}")
     for f in fields {
