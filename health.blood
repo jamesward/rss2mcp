@@ -120,7 +120,7 @@ pub layer rss.RequestLog: http.Exchange needs { http.Exchange, std.Log } {
             let scheme = if auth.is_empty() { "none" } else { auth.split(" ")[0].clone() }
             std.Log.log(.Info, "rss.http", "Request received", [
                 .Str("request_id", rss.header_or_dash(req, "x-request-id")),
-                .Str("http_method", rss.method_name(req.method())),
+                .Str("http_method", http.method_name(req.method())),
                 .Str("path", path),
                 .Str("user_agent", rss.header_or_dash(req, "user-agent")),
                 .Str("mcp_method", rss.header_or_dash(req, "mcp-method")),
@@ -139,18 +139,5 @@ pub layer rss.RequestLog: http.Exchange needs { http.Exchange, std.Log } {
 }
 
 priv fn rss.header_or_dash(req: http.Request, name: str) -> str { rss.or_dash(req.header(name) ?? "") }
-
-priv fn rss.method_name(m: http.Method) -> str {
-    match m {
-        .Get => "GET",
-        .Head => "HEAD",
-        .Post => "POST",
-        .Put => "PUT",
-        .Delete => "DELETE",
-        .Patch => "PATCH",
-        .Options => "OPTIONS",
-        _ => "OTHER",
-    }
-}
 
 pub fn rss.or_dash(s: str) -> str { if s.is_empty() { "-" } else { s.clone() } }
