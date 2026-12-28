@@ -53,7 +53,7 @@ priv fn local_feeds() -> rss.FeedsConfig {
 }
 
 priv fn read_feed(url: str) -> Result<Vec<rss.FeedItem>, rss.FeedError> needs { rss.Feeds } {
-    try rss.Feeds.items(url)
+    try rss.Feeds.items(url, mcpx.ANONYMOUS_CLIENT)
 }
 
 test "feeds: reads a feed over HTTP, follows redirects, and shares one fetch per ttl" {
@@ -140,7 +140,7 @@ priv fn an_item(id: str, text: str) -> rss.FeedItem {
 
 /// Starts and ends a fetch of `url` at `now` that found `items`.
 priv fn fetched(mut s: FeedsState, c: rss.FeedsConfig, url: str, now: u64, items: Vec<rss.FeedItem>) {
-    assert plan_read(mut s, c, url, now, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, url, mcpx.ANONYMOUS_CLIENT, now, true) is FeedPlan.Fetch
     finish_fetch(mut s, c, url, .Ok(items.clone()), now, now)
 }
 
@@ -150,7 +150,7 @@ test "feeds: at most max_feeds are kept; a new one drops the one asked for least
     fetched(mut s, c, "https://a.example/", 1_000, [an_item("a", "a")])
     fetched(mut s, c, "https://b.example/", 2_000, [an_item("b", "b")])
     // a is asked for again, so b is the one asked for least recently.
-    assert plan_read(mut s, c, "https://a.example/", 3_000, true) is FeedPlan.Use { .. }
+    assert plan_read(mut s, c, "https://a.example/", mcpx.ANONYMOUS_CLIENT, 3_000, true) is FeedPlan.Use { .. }
     fetched(mut s, c, "https://c.example/", 4_000, [an_item("c", "c")])
     assert s.feeds.len() == 2
     assert s.feeds.contains("https://a.example/")
@@ -169,7 +169,7 @@ test "feeds: item text kept is limited; past it the feeds asked for least recent
     assert !s.feeds.contains("https://a.example/")
     assert s.bytes <= 10_000
     // A failure keeps no items.
-    assert plan_read(mut s, c, "https://b.example/", 100_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://b.example/", mcpx.ANONYMOUS_CLIENT, 100_000, true) is FeedPlan.Fetch
     finish_fetch(mut s, c, "https://b.example/", .Err(rss.FeedError.HttpStatus { url: "https://b.example/", status: 503 }), 100_000, 100_000)
     assert s.bytes < 5_000
 }
@@ -180,7 +180,7 @@ test "feeds: feeds not asked for in an hour are dropped as others are read, not 
     fetched(mut s, c, "https://a.example/", 1_000, [an_item("a", "a")])
     fetched(mut s, c, "https://b.example/", 1_000, [an_item("b", "b")])
     let later = 1_000 + 3_600_000 + 60_001
-    assert plan_read(mut s, c, "https://b.example/", later, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://b.example/", mcpx.ANONYMOUS_CLIENT, later, true) is FeedPlan.Fetch
     assert !s.feeds.contains("https://a.example/")
     assert s.feeds.contains("https://b.example/")
 }
@@ -190,21 +190,50 @@ test "feeds: new feeds are fetched within a budget shared by all clients; kept o
     let s = FeedsState {}
     fetched(mut s, c, "https://a.example/", 1_000, [an_item("a", "a")])
     fetched(mut s, c, "https://b.example/", 1_000, [an_item("b", "b")])
-    assert plan_read(mut s, c, "https://c.example/", 1_000, true) is FeedPlan.Refuse { error: rss.FeedError.Busy { .. } }
+    assert plan_read(mut s, c, "https://c.example/", mcpx.ANONYMOUS_CLIENT, 1_000, true) is FeedPlan.Refuse { error: rss.FeedError.Busy { .. } }
     assert !s.feeds.contains("https://c.example/")
     // Kept feeds are still read, and fetched again past their ttl.
-    assert plan_read(mut s, c, "https://a.example/", 2_000, true) is FeedPlan.Use { .. }
-    assert plan_read(mut s, c, "https://b.example/", 1_000 + c.ttl_ms, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://a.example/", mcpx.ANONYMOUS_CLIENT, 2_000, true) is FeedPlan.Use { .. }
+    assert plan_read(mut s, c, "https://b.example/", mcpx.ANONYMOUS_CLIENT, 1_000 + c.ttl_ms, true) is FeedPlan.Fetch
     // A minute later there's room for one more.
-    assert plan_read(mut s, c, "https://c.example/", 61_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://c.example/", mcpx.ANONYMOUS_CLIENT, 61_000, true) is FeedPlan.Fetch
 }
 
 test "feeds: at most max_fetches run at once; others wait for one to end" {
     let c = rss.FeedsConfig { max_fetches: 1 }
     let s = FeedsState {}
-    assert plan_read(mut s, c, "https://a.example/", 1_000, true) is FeedPlan.Fetch
-    assert plan_read(mut s, c, "https://b.example/", 1_000, true) is FeedPlan.Wait
+    assert plan_read(mut s, c, "https://a.example/", mcpx.ANONYMOUS_CLIENT, 1_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://b.example/", mcpx.ANONYMOUS_CLIENT, 1_000, true) is FeedPlan.Wait
     finish_fetch(mut s, c, "https://a.example/", .Ok([an_item("a", "a")]), 1_000, 1_500)
     assert s.fetching == 0
-    assert plan_read(mut s, c, "https://b.example/", 1_600, false) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://b.example/", mcpx.ANONYMOUS_CLIENT, 1_600, false) is FeedPlan.Fetch
+}
+
+test "feeds: each identified client has its own budget for new feeds; unidentified ones only share the budget for all" {
+    let c = rss.FeedsConfig { new_feeds_per_client_per_minute: 1, new_feeds_per_client_burst: 2, max_fetches: 100 }
+    let s = FeedsState {}
+    let a = "ip:203.0.113.1"
+    assert plan_read(mut s, c, "https://a.example/", a, 1_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://b.example/", a, 1_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://c.example/", a, 1_000, true) is FeedPlan.Refuse { error: rss.FeedError.Busy { .. } }
+    assert !s.feeds.contains("https://c.example/")
+    // Feeds kept are read without charge; another client and unidentified ones aren't held back.
+    assert plan_read(mut s, c, "https://a.example/", a, 1_000, true) is FeedPlan.Wait
+    assert plan_read(mut s, c, "https://c.example/", "ip:203.0.113.2", 1_000, true) is FeedPlan.Fetch
+    for i in 0..5u64 {
+        assert plan_read(mut s, c, "https://anon${i}.example/", mcpx.ANONYMOUS_CLIENT, 1_000, true) is FeedPlan.Fetch
+    }
+    // A minute later the first client has room for one more.
+    assert plan_read(mut s, c, "https://d.example/", a, 61_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://e.example/", a, 61_000, true) is FeedPlan.Refuse { .. }
+}
+
+test "feeds: past max_clients, a client not kept has the budget for all only" {
+    let c = rss.FeedsConfig { new_feeds_per_client_per_minute: 1, new_feeds_per_client_burst: 1, max_clients: 1 }
+    let s = FeedsState {}
+    assert plan_read(mut s, c, "https://a.example/", "ip:203.0.113.1", 1_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://b.example/", "ip:203.0.113.2", 1_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://c.example/", "ip:203.0.113.2", 1_000, true) is FeedPlan.Fetch
+    let .Some(lim) = s.client_feeds else { return assert false }
+    assert lim.len() == 1
 }

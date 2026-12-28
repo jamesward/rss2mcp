@@ -167,6 +167,71 @@ test "rss2mcp: discovery, poll, push, webhook, get_item and health over HTTP" {
     }
 }
 
+/// What client `ip` (behind one proxy) gets reading `path` on the feed site `site`, by poll and
+/// by `get_item`: the poll's error code (`0` for none), and whether `get_item` failed.
+priv fn read_as(port: u16, ip: str, site: u16, path: str) -> (i64, bool) needs { mcpx.ClientIo } fails { mcpx.ClientError } {
+    let c = mcpx.Client.connect(mcpx.ClientConfig { url: "http://localhost:${port}/", headers: [("X-Forwarded-For", "198.51.100.9, ${ip}")] })?
+    defer c.close()
+    let feed = std.json.encode("http://127.0.0.1:${site}${path}")
+    let polled = try c.poll_events(rss.EVENT_NAME, std.json.Value.parse("{\"feedUrl\":${feed}}") ?? std.json.Value.Null, .None, 0)
+    let code = match polled {
+        .Ok(_) => 0i64,
+        .Err(mcpx.ClientError.Rpc { error }) => error.code.to_i64(),
+        .Err(e) => fail e,
+    }
+    let got = c.call_tool(rss.GET_ITEM, std.json.Value.parse("{\"feedUrl\":${feed},\"itemId\":\"older-guid\"}") ?? std.json.Value.Null)?
+    (code, got.is_error == .Some(true))
+}
+
+test "rss2mcp: each client IP behind the router has its own budget for new feeds, by poll and get_item" {
+    let feeds = local_feeds()
+    feeds.new_feeds_per_client_burst = 1
+    feeds.new_feeds_per_client_per_minute = 1
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(feeds), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+        let (site_l, site) = feed_site()?
+        defer std.sys.Net.close_quiet(move site_l)
+        let listener = mcpx.listen_local(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let config = rss.http_config()
+        config.workers = 8
+        config.reactors = 1
+        let got = scope {
+            let site_task = fork { serve_feeds(site_l) }
+            defer std.tasks.Task.cancel(move site_task)
+            let server = fork {
+                provide { mcpx.Resources.None, mcpx.Prompts.None, mcpx.Completions.None, mcpx.TokenVerifier.None, rss.Routes } {
+                    mcpx.serve_http_with(rss.server(), config, .None, listener)
+                }
+            }
+            defer std.tasks.Task.cancel(move server)
+            provide { mcpx.InputHandler.None, http.TlsNone, http.DnsLookup } {
+                try {
+                    let first = read_as(port, "203.0.113.1", site, "/feed.xml")?
+                    let second = read_as(port, "203.0.113.1", site, "/redirect")?
+                    let other = read_as(port, "203.0.113.2", site, "/redirect")?
+                    (first, second, other)
+                }
+            }
+        }
+        let (first, second, other) = got?
+        // The first client's one new feed is read; its next is refused, by poll and by get_item.
+        assert first == (0i64, false)
+        assert second == (-32025i64, true)
+        // Another address has its own budget.
+        assert other == (0i64, false)
+    }
+}
+
+test "rss2mcp: the limits per client are set for public use behind Heroku's router" {
+    let h = rss.http_config()
+    assert h.trusted_proxies == 1
+    assert h.max_streams_per_client == 64
+    let w = rss.webhooks()
+    assert w.max_per_client == 2_500
+    assert w.max_per_client * 4 == w.max_subscriptions
+}
+
 /// `GET /health` on the server at `port`.
 priv fn rss.health_http(port: u16) -> str needs { std.sys.Net } {
     let got = try {

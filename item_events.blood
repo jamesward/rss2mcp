@@ -31,7 +31,7 @@ pub layer rss.ItemEvents(poll_ms: u64): mcpx.Events needs { rss.Feeds, std.Log, 
         let sub = rss.subscription_of(req.arguments)?
         let cursor_in = mcpx.cursor_json(req.cursor)
         let keywords = std.text.join(sub.keywords ?? [], ",")
-        let got = try rss.Feeds.items(sub.feedUrl)
+        let got = try rss.Feeds.items(sub.feedUrl, req.client)
         let items = match got {
             .Ok(items) => items,
             .Err(e) => {

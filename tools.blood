@@ -14,13 +14,13 @@ pub layer rss.Tools: mcpx.Tools needs { rss.Feeds, std.Log } {
         }]
     }
 
-    fn call(_ctx: mcpx.Ctx, name: str, args: std.json.Value) -> mcpx.CallToolResult fails { mcpx.ToolError, jsonrpc.RpcError } {
+    fn call(ctx: mcpx.Ctx, name: str, args: std.json.Value) -> mcpx.CallToolResult fails { mcpx.ToolError, jsonrpc.RpcError } {
         if name != rss.GET_ITEM { fail mcpx.not_found("tool ${name}") }
         let input = mcpx.decode_args<rss.GetItem>(args)?
         let url = rss.feed_url(input.feedUrl) catch {
             e => fail mcpx.ToolError { message: e.message() },
         }
-        let items = rss.Feeds.items(url) catch {
+        let items = rss.Feeds.items(url, ctx.client) catch {
             e => {
                 std.Log.log(.Warn, "rss.tools", "get_item failed", [.Str("feed", url), .Str("item_id", input.itemId), .Str("error", e.message())])
                 fail mcpx.ToolError { message: e.message() }

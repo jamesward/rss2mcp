@@ -18,16 +18,22 @@ pub fn rss.server() -> mcpx.Server {
 /// How webhook subscriptions are granted. They're anonymous, because rss2mcp has no sign-in and
 /// its feeds are public. They're kept in memory, so a subscription lives at most 15 minutes
 /// between refreshes: after a restart, a client's next refresh resubscribes it from its cursor,
-/// and the feed replays what it missed.
+/// and the feed replays what it missed. One client (an IP address, behind Heroku's router) holds
+/// at most a quarter of the 10,000 the server holds: ChatGPT's subscriptions, for all its users,
+/// come from a few OpenAI addresses, so the limit per client stays well above what one person
+/// needs.
 pub fn rss.webhooks() -> mcpx.WebhookConfig {
-    mcpx.WebhookConfig { max_ttl_ms: 900_000, default_ttl_ms: 900_000, anonymous: true }
+    mcpx.WebhookConfig { max_ttl_ms: 900_000, default_ttl_ms: 900_000, anonymous: true, max_subscriptions: 10_000, max_per_client: 2_500 }
 }
 
 /// The HTTP settings: the MCP endpoint at `/`, any `Host` (the router names the server by
 /// several), and four reactor threads. Workers run tool calls; open streams and idle
-/// connections hold none.
+/// connections hold none. Heroku's router appends the address it was reached from to
+/// `X-Forwarded-For`, so the client is that entry (`trusted_proxies: 1`), for the limits per
+/// client. One client holds at most 64 open event streams, of the 4,096 connections the server
+/// takes: enough for many push clients (Claude Code, opencode) behind one NAT.
 pub fn rss.http_config() -> mcpx.HttpConfig {
-    mcpx.HttpConfig { path: "/", workers: 16, reactors: 4, allowed_hosts: ["*"] }
+    mcpx.HttpConfig { path: "/", workers: 16, reactors: 4, allowed_hosts: ["*"], trusted_proxies: 1, max_connections: 4_096, max_streams_per_client: 64 }
 }
 
 /// The listen backlog: room for a burst of new connections while the poller accepts them.

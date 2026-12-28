@@ -29,6 +29,14 @@ pub struct rss.FeedsConfig {
     /// minute, across all clients. Past it, a new feed is `Busy`.
     pub new_feeds_per_minute: u64 = 60
     pub new_feeds_burst: u64 = 120
+    /// The same for one client (see `mcpx.client_key`), charged before the budget for all:
+    /// `new_feeds_per_client_burst` at once, then this many a minute. Clients nothing identifies
+    /// (`mcpx.ANONYMOUS_CLIENT`) have only the budget for all.
+    pub new_feeds_per_client_per_minute: u64 = 10
+    pub new_feeds_per_client_burst: u64 = 30
+    /// The most clients whose budgets are kept at once. Past it, once no budget is full again,
+    /// a client not yet kept has only the budget for all.
+    pub max_clients: u64 = 10_000
     /// The most fetches under way at once; more wait for one to end.
     pub max_fetches: u64 = 8
 }
@@ -62,7 +70,8 @@ pub struct rss.FeedStats {
 
 /// Reads a feed's items, newest first.
 pub shareable service rss.Feeds {
-    fn items(url: str) -> Vec<rss.FeedItem> fails { rss.FeedError };
+    /// `client` (see `mcpx.client_key`) is who asked, for the budget for new feeds per client.
+    fn items(url: str, client: str) -> Vec<rss.FeedItem> fails { rss.FeedError };
     /// How reading each feed asked for in the last hour has gone.
     fn stats() -> Vec<(str, rss.FeedStats)>;
 }
@@ -95,6 +104,8 @@ priv struct FeedsState {
     swept_at: u64 = 0
     /// Charged once for each feed fetched that isn't kept; made on first use.
     new_feeds: Option<ratelimit.Limiter> = .None
+    /// The same for each client; made on first use.
+    client_feeds: Option<ratelimit.KeyedLimiter<str>> = .None
 }
 
 /// A feed is dropped when it wasn't asked for in this long.
@@ -109,6 +120,23 @@ priv fn new_feed_allowed(mut s: FeedsState, config: rss.FeedsConfig, now: u64) -
     let ok = lim.allow(now * 1_000_000)
     s.new_feeds = .Some(lim)
     ok
+}
+
+/// Whether `client` may have a feed not kept fetched at `now` (wall ms), charging its own
+/// budget in `config`. A client nothing identifies has none, nor does one past `max_clients`.
+priv fn client_feed_allowed(mut s: FeedsState, config: rss.FeedsConfig, client: str, now: u64) -> bool {
+    if !mcpx.client_identified(client) { return true }
+    let lim = match s.client_feeds.take() {
+        .Some(l) => l,
+        .None => {
+            let made = try ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(config.new_feeds_per_client_per_minute), burst: config.new_feeds_per_client_burst, max_keys: config.max_clients })
+            let .Ok(l) = made else { return true }
+            l
+        },
+    }
+    let got = try lim.allow(client, now * 1_000_000)
+    s.client_feeds = .Some(lim)
+    got.ok() ?? true
 }
 
 /// Roughly what `items` holds in memory, in bytes.
@@ -155,13 +183,18 @@ priv fn least_recent(s: FeedsState, keep: str) -> Option<str> {
     found
 }
 
-/// What a reader of `url` does next at `now` (wall ms); `counted` for its first try.
-priv fn plan_read(mut s: FeedsState, config: rss.FeedsConfig, url: str, now: u64, counted: bool) -> FeedPlan {
+/// What a reader of `url` for `client` does next at `now` (wall ms); `counted` for its first
+/// try.
+priv fn plan_read(mut s: FeedsState, config: rss.FeedsConfig, url: str, client: str, now: u64, counted: bool) -> FeedPlan {
     sweep(mut s, now)
     let e = match s.feeds.remove(url) {
         .Some(e) => e,
         .None => {
-            // A feed not kept yet: within the budget for new feeds, and room made for it.
+            // A feed not kept yet: within the client's budget for new feeds and the budget for
+            // all, and room made for it.
+            if !client_feed_allowed(mut s, config, client, now) {
+                return FeedPlan.Refuse { error: rss.FeedError.Busy { url: url.clone(), reason: "you asked for too many new feeds; try again in a minute" } }
+            }
             if !new_feed_allowed(mut s, config, now) {
                 return FeedPlan.Refuse { error: rss.FeedError.Busy { url: url.clone(), reason: "too many new feeds are being read; try again in a minute" } }
             }
@@ -253,14 +286,14 @@ priv enum FeedPlan {
 pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
     let state: std.sync.Shared<std.sync.Mutex<FeedsState>> = std.sync.Shared.new_mutex<FeedsState>(FeedsState {})
 
-    fn items(url: str) -> Vec<rss.FeedItem> fails { rss.FeedError } {
+    fn items(url: str, client: str) -> Vec<rss.FeedItem> fails { rss.FeedError } {
         let first = true
         let give_up = std.sys.Clock.now() + (config.timeout_ms + 5_000) * 1_000_000
         loop {
             let now = mcpx.wall_ms()
             let counted = first
             first = false
-            let plan = std.sync.Shared.with_mutex(state) { mut s => plan_read(mut s, config, url, now, counted) }
+            let plan = std.sync.Shared.with_mutex(state) { mut s => plan_read(mut s, config, url, client, now, counted) }
             match plan {
                 .Use { items } => return items,
                 .Refuse { error } => fail error,
