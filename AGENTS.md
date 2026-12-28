@@ -17,7 +17,7 @@ This is a Blood package (`package.blood` + `.blood` files, namespace `rss`). Run
 | `main.blood` | The program: settings and wiring |
 | `domain.blood` | Feed URLs, items, payloads, errors |
 | `feed_parser.blood` | A feed's items as rss2mcp uses them, from `feed.parse` |
-| `feeds.blood` | Fetching (with `fetch.get`), caching, backoff, the hosts that need TLS 1.2 |
+| `feeds.blood` | Fetching (with `fetch.get`), caching and its limits, backoff, the hosts that need TLS 1.2 |
 | `item_events.blood` | The `feed.item.published` event type |
 | `tools.blood` | `get_item` |
 | `health.blood` | `GET /health`, the routes, and the request log |

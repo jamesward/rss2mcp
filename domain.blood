@@ -6,8 +6,16 @@ pub const rss.VERSION: str = "0.1.0"
 
 /// The feed URL `text`, checked: absolute `http` or `https`, with a host and no credentials.
 pub fn rss.feed_url(text: str) -> str fails { rss.FeedError } {
+    if text.len() > rss.MAX_URL { fail rss.FeedError.Invalid { url: rss.shorten(text, 64), reason: "A feed URL can be at most ${rss.MAX_URL} bytes" } }
     fetch.check_url(text) catch { e => fail rss.feed_error(e) }
 }
+
+/// The longest feed URL read, in bytes.
+pub const rss.MAX_URL: u64 = 2_048
+
+/// The most keywords a subscription has, and the longest one, in characters.
+pub const rss.MAX_KEYWORDS: u64 = 20
+pub const rss.MAX_KEYWORD: u64 = 100
 
 /// The URL as `/health` shows it: without its query, which can carry a token.
 pub fn rss.url_shown(url: str) -> str { mcpx.url_shown(url) }
@@ -72,7 +80,7 @@ pub fn rss.shorten(text: str, max: u64) -> str {
 pub struct rss.FeedSubscription {
     /// The feed's http or https URL
     pub feedUrl: str
-    /// Deliver only items whose title, summary, content or categories contain one of these, ignoring case. Omit to deliver every item.
+    /// Deliver only items whose title, summary, content or categories contain one of these (at most 20, each at most 100 characters), ignoring case. Omit to deliver every item.
     pub keywords: Option<Vec<str>> = .None
 }
 
@@ -170,6 +178,8 @@ pub enum rss.FeedError {
     Unparseable { url: str, reason: str }
     /// The feed has items, but none has a date, so a new one can't be told from an old one.
     Undated { url: str, items: u64 }
+    /// The server is reading as many feeds as it can: try again later.
+    Busy { url: str, reason: str }
 }
 
 pub fn rss.FeedError.message(e: rss.FeedError) -> str {
@@ -182,13 +192,14 @@ pub fn rss.FeedError.message(e: rss.FeedError) -> str {
         .TooManyRedirects { url } => "${url} redirected too many times",
         .Unparseable { url, reason } => "${url} isn't an RSS or Atom feed: ${reason}",
         .Undated { url, items } => "${url} has ${items} items but none has a date (pubDate or updated), so new ones can't be detected",
+        .Busy { url, reason } => "Can't read ${url} now: ${reason}",
     }
 }
 
 /// A failure that may pass: the feed was read before, and may be read again.
 pub fn rss.FeedError.transient(e: rss.FeedError) -> bool {
     match e {
-        .Unreachable { .. } => true,
+        .Unreachable { .. } | .Busy { .. } => true,
         .HttpStatus { status, .. } => status >= 500 || status == 429,
         _ => false,
     }

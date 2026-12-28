@@ -69,10 +69,12 @@ pub fn rss.subscription_of(arguments: std.json.Value) -> rss.FeedSubscription fa
     let keywords: Option<Vec<str>> = match sub.keywords {
         .None => .None,
         .Some(ks) => {
+            if ks.len() > rss.MAX_KEYWORDS { fail mcpx.EventError.InvalidParams { message: "A subscription can have at most ${rss.MAX_KEYWORDS} keywords" } }
             let out: Vec<str> = []
             for k in ks {
                 let t = k.trim().lower()
                 if t.is_empty() { fail mcpx.EventError.InvalidParams { message: "A keyword can't be blank" } }
+                if rss.shorten(t, rss.MAX_KEYWORD) != t { fail mcpx.EventError.InvalidParams { message: "A keyword can be at most ${rss.MAX_KEYWORD} characters" } }
                 out.push(t)
             }
             .Some(out)
@@ -97,6 +99,7 @@ pub fn rss.event_error(fresh: bool, e: rss.FeedError) -> mcpx.EventError {
             if fresh { mcpx.EventError.InvalidParams { message: e.message() } } else { mcpx.EventError.Upstream { message: e.message(), data: "" } }
         },
         .Unreachable { .. } => mcpx.EventError.Upstream { message: e.message(), data: "" },
+        .Busy { .. } => mcpx.EventError.ResourceExhausted { limit: "feeds", max: 0 },
     }
 }
 

@@ -99,3 +99,25 @@ test "item events: arguments are checked" {
         assert (try rss.subscription_of(std.json.Value.parse(bad)?)) is .Err(mcpx.EventError.InvalidParams { .. })
     }
 }
+
+test "item events: keywords are limited in count and length; a feed URL in length" {
+    let words: Vec<str> = []
+    for i in 0..rss.MAX_KEYWORDS { words.push("\"k${i}\"") }
+    let most = "{\"feedUrl\":\"https://example.com/\",\"keywords\":[${std.text.join(words, ",")}]}"
+    assert (try rss.subscription_of(std.json.Value.parse(most)?)) is .Ok(_)
+    words.push("\"one-more\"")
+    let many = "{\"feedUrl\":\"https://example.com/\",\"keywords\":[${std.text.join(words, ",")}]}"
+    assert (try rss.subscription_of(std.json.Value.parse(many)?)) is .Err(mcpx.EventError.InvalidParams { .. })
+    let longest = "é".repeat(rss.MAX_KEYWORD)
+    assert (try rss.subscription_of(std.json.Value.parse("{\"feedUrl\":\"https://example.com/\",\"keywords\":[\"${longest}\"]}")?)) is .Ok(_)
+    assert (try rss.subscription_of(std.json.Value.parse("{\"feedUrl\":\"https://example.com/\",\"keywords\":[\"${longest}é\"]}")?)) is .Err(mcpx.EventError.InvalidParams { .. })
+    let long_url = "https://example.com/${"a".repeat(rss.MAX_URL)}"
+    assert (try rss.subscription_of(std.json.Value.parse("{\"feedUrl\":\"${long_url}\"}")?)) is .Err(mcpx.EventError.InvalidParams { .. })
+    assert (try rss.feed_url(long_url)) is .Err(rss.FeedError.Invalid { .. })
+}
+
+test "item events: a server too busy for a new feed is a limit, and may pass" {
+    let e = rss.FeedError.Busy { url: "https://example.com/", reason: "busy" }
+    assert e.transient()
+    assert rss.event_error(true, e) is mcpx.EventError.ResourceExhausted { .. }
+}

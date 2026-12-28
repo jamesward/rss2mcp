@@ -133,3 +133,78 @@ test "feeds: backoff doubles up to its ceiling" {
     assert c.backoff_after(10) == 900_000
     assert c.backoff_after(64) == 900_000
 }
+
+priv fn an_item(id: str, text: str) -> rss.FeedItem {
+    rss.FeedItem { id: id.clone(), published: 1_000, content: .Some(text.clone()) }
+}
+
+/// Starts and ends a fetch of `url` at `now` that found `items`.
+priv fn fetched(mut s: FeedsState, c: rss.FeedsConfig, url: str, now: u64, items: Vec<rss.FeedItem>) {
+    assert plan_read(mut s, c, url, now, true) is FeedPlan.Fetch
+    finish_fetch(mut s, c, url, .Ok(items.clone()), now, now)
+}
+
+test "feeds: at most max_feeds are kept; a new one drops the one asked for least recently" {
+    let c = rss.FeedsConfig { max_feeds: 2 }
+    let s = FeedsState {}
+    fetched(mut s, c, "https://a.example/", 1_000, [an_item("a", "a")])
+    fetched(mut s, c, "https://b.example/", 2_000, [an_item("b", "b")])
+    // a is asked for again, so b is the one asked for least recently.
+    assert plan_read(mut s, c, "https://a.example/", 3_000, true) is FeedPlan.Use { .. }
+    fetched(mut s, c, "https://c.example/", 4_000, [an_item("c", "c")])
+    assert s.feeds.len() == 2
+    assert s.feeds.contains("https://a.example/")
+    assert s.feeds.contains("https://c.example/")
+}
+
+test "feeds: item text kept is limited; past it the feeds asked for least recently are dropped" {
+    let c = rss.FeedsConfig { max_cached_bytes: 10_000 }
+    let s = FeedsState {}
+    let text = "x".repeat(4_000)
+    fetched(mut s, c, "https://a.example/", 1_000, [an_item("a", text)])
+    fetched(mut s, c, "https://b.example/", 2_000, [an_item("b", text)])
+    assert s.feeds.len() == 2
+    fetched(mut s, c, "https://c.example/", 3_000, [an_item("c", text)])
+    assert s.feeds.len() == 2
+    assert !s.feeds.contains("https://a.example/")
+    assert s.bytes <= 10_000
+    // A failure keeps no items.
+    assert plan_read(mut s, c, "https://b.example/", 100_000, true) is FeedPlan.Fetch
+    finish_fetch(mut s, c, "https://b.example/", .Err(rss.FeedError.HttpStatus { url: "https://b.example/", status: 503 }), 100_000, 100_000)
+    assert s.bytes < 5_000
+}
+
+test "feeds: feeds not asked for in an hour are dropped as others are read, not only by stats" {
+    let c = rss.FeedsConfig {}
+    let s = FeedsState {}
+    fetched(mut s, c, "https://a.example/", 1_000, [an_item("a", "a")])
+    fetched(mut s, c, "https://b.example/", 1_000, [an_item("b", "b")])
+    let later = 1_000 + 3_600_000 + 60_001
+    assert plan_read(mut s, c, "https://b.example/", later, true) is FeedPlan.Fetch
+    assert !s.feeds.contains("https://a.example/")
+    assert s.feeds.contains("https://b.example/")
+}
+
+test "feeds: new feeds are fetched within a budget shared by all clients; kept ones aren't charged" {
+    let c = rss.FeedsConfig { new_feeds_per_minute: 1, new_feeds_burst: 2 }
+    let s = FeedsState {}
+    fetched(mut s, c, "https://a.example/", 1_000, [an_item("a", "a")])
+    fetched(mut s, c, "https://b.example/", 1_000, [an_item("b", "b")])
+    assert plan_read(mut s, c, "https://c.example/", 1_000, true) is FeedPlan.Refuse { error: rss.FeedError.Busy { .. } }
+    assert !s.feeds.contains("https://c.example/")
+    // Kept feeds are still read, and fetched again past their ttl.
+    assert plan_read(mut s, c, "https://a.example/", 2_000, true) is FeedPlan.Use { .. }
+    assert plan_read(mut s, c, "https://b.example/", 1_000 + c.ttl_ms, true) is FeedPlan.Fetch
+    // A minute later there's room for one more.
+    assert plan_read(mut s, c, "https://c.example/", 61_000, true) is FeedPlan.Fetch
+}
+
+test "feeds: at most max_fetches run at once; others wait for one to end" {
+    let c = rss.FeedsConfig { max_fetches: 1 }
+    let s = FeedsState {}
+    assert plan_read(mut s, c, "https://a.example/", 1_000, true) is FeedPlan.Fetch
+    assert plan_read(mut s, c, "https://b.example/", 1_000, true) is FeedPlan.Wait
+    finish_fetch(mut s, c, "https://a.example/", .Ok([an_item("a", "a")]), 1_000, 1_500)
+    assert s.fetching == 0
+    assert plan_read(mut s, c, "https://b.example/", 1_600, false) is FeedPlan.Fetch
+}

@@ -4,7 +4,6 @@
 /// `max_backoff_ms`; meanwhile its readers get the last error.
 namespace rss
 
-@derive(Copy)
 pub struct rss.FeedsConfig {
     pub max_bytes: u64 = 5_242_880
     pub max_redirects: u64 = 5
@@ -21,6 +20,17 @@ pub struct rss.FeedsConfig {
     /// Blood's TLS speaks 1.3 alone. Speak TLS 1.2 to a host that refuses TLS 1.3 (hnrss.org
     /// does), with blood-fetch's TLS 1.2 client, through the same checks and limits.
     pub tls12_fallback: bool = true
+    /// The most feeds kept at once. A new one past it drops the feed asked for least recently.
+    pub max_feeds: u64 = 1_000
+    /// The most item text kept across all feeds, in bytes. Past it, the feeds asked for least
+    /// recently are dropped.
+    pub max_cached_bytes: u64 = 134_217_728
+    /// Feeds not already kept that may be fetched: `new_feeds_burst` at once, then this many a
+    /// minute, across all clients. Past it, a new feed is `Busy`.
+    pub new_feeds_per_minute: u64 = 60
+    pub new_feeds_burst: u64 = 120
+    /// The most fetches under way at once; more wait for one to end.
+    pub max_fetches: u64 = 8
 }
 
 /// The wait after `failures` failed fetches in a row.
@@ -69,16 +79,167 @@ priv struct FeedEntry {
     /// When it was last asked for (wall ms).
     requested_at: u64 = 0
     stats: rss.FeedStats = rss.FeedStats {}
+    /// What `items` holds, roughly, in bytes.
+    bytes: u64 = 0
 }
 
 priv struct FeedsState {
     feeds: Map<str, FeedEntry> = Map.new()
     /// Hosts found to speak only TLS 1.2: spoken to in TLS 1.2 from the start.
     tls12: Vec<str> = []
+    /// The sum of the feeds' `bytes`.
+    bytes: u64 = 0
+    /// Fetches under way.
+    fetching: u64 = 0
+    /// When feeds not asked for in `FORGET_MS` were last dropped (wall ms).
+    swept_at: u64 = 0
+    /// Charged once for each feed fetched that isn't kept; made on first use.
+    new_feeds: Option<ratelimit.Limiter> = .None
 }
 
-/// A stats entry is dropped when its feed wasn't asked for in this long.
+/// A feed is dropped when it wasn't asked for in this long.
 const FORGET_MS: u64 = 3_600_000
+
+/// How often feeds not asked for in `FORGET_MS` are looked for.
+const SWEEP_MS: u64 = 60_000
+
+/// Whether a feed not kept may be fetched at `now` (wall ms), charging `config`'s budget.
+priv fn new_feed_allowed(mut s: FeedsState, config: rss.FeedsConfig, now: u64) -> bool {
+    let lim = s.new_feeds.take() ?? ratelimit.Limiter.new(ratelimit.Config { rate: ratelimit.Rate.per_minute(config.new_feeds_per_minute), burst: config.new_feeds_burst })
+    let ok = lim.allow(now * 1_000_000)
+    s.new_feeds = .Some(lim)
+    ok
+}
+
+/// Roughly what `items` holds in memory, in bytes.
+priv fn items_bytes(items: Vec<rss.FeedItem>) -> u64 {
+    let n: u64 = 0
+    for i in items {
+        n += 64 + i.id.len() + (i.title ?? "").len() + (i.link ?? "").len() + (i.author ?? "").len() + (i.summary ?? "").len() + (i.content ?? "").len()
+        for c in i.categories { n += 16 + c.len() }
+    }
+    n
+}
+
+/// Drops the feed at `url`, if it's kept.
+priv fn drop_feed(mut s: FeedsState, url: str) {
+    let .Some(e) = s.feeds.remove(url) else { return }
+    s.bytes = if s.bytes > e.bytes { s.bytes - e.bytes } else { 0 }
+}
+
+/// Drops the feeds not asked for in `FORGET_MS` at `now`, at most once each `SWEEP_MS`.
+priv fn sweep(mut s: FeedsState, now: u64) {
+    if s.swept_at > 0 && now < s.swept_at + SWEEP_MS { return }
+    s.swept_at = now
+    let stale: Vec<str> = []
+    for k in s.feeds.keys_view() {
+        let .Some(e) = s.feeds.get_view(k) else { continue }
+        if e.requested_at + FORGET_MS < now && !e.fetching { stale.push(k.clone()) }
+    }
+    for k in stale { drop_feed(mut s, k) }
+}
+
+/// The feed asked for least recently, other than `keep` and those being fetched.
+priv fn least_recent(s: FeedsState, keep: str) -> Option<str> {
+    let found: Option<str> = .None
+    let oldest: u64 = 0
+    for k in s.feeds.keys_view() {
+        if k == keep { continue }
+        let .Some(e) = s.feeds.get_view(k) else { continue }
+        if e.fetching { continue }
+        if found.is_none() || e.requested_at < oldest {
+            found = .Some(k.clone())
+            oldest = e.requested_at
+        }
+    }
+    found
+}
+
+/// What a reader of `url` does next at `now` (wall ms); `counted` for its first try.
+priv fn plan_read(mut s: FeedsState, config: rss.FeedsConfig, url: str, now: u64, counted: bool) -> FeedPlan {
+    sweep(mut s, now)
+    let e = match s.feeds.remove(url) {
+        .Some(e) => e,
+        .None => {
+            // A feed not kept yet: within the budget for new feeds, and room made for it.
+            if !new_feed_allowed(mut s, config, now) {
+                return FeedPlan.Refuse { error: rss.FeedError.Busy { url: url.clone(), reason: "too many new feeds are being read; try again in a minute" } }
+            }
+            while s.feeds.len() >= config.max_feeds {
+                let .Some(k) = least_recent(s, url) else {
+                    return FeedPlan.Refuse { error: rss.FeedError.Busy { url: url.clone(), reason: "too many feeds are being read" } }
+                }
+                drop_feed(mut s, k)
+            }
+            FeedEntry {}
+        },
+    }
+    if counted {
+        e.stats.requests += 1
+        e.stats.lastRequestAt = mcpx.rfc3339_ms(now)
+        e.requested_at = now
+    }
+    let plan = if e.fetched_at > 0 && now < e.fetched_at + config.ttl_ms {
+        FeedPlan.Use { items: e.items.clone() }
+    } else if e.fetching {
+        FeedPlan.Wait
+    } else if e.error.is_some() && now < e.retry_at {
+        FeedPlan.Refuse { error: e.error.clone() ?? rss.FeedError.Unreachable { url: url.clone(), reason: "backing off" } }
+    } else if s.fetching >= config.max_fetches {
+        FeedPlan.Wait
+    } else {
+        e.fetching = true
+        s.fetching += 1
+        FeedPlan.Fetch
+    }
+    s.feeds.insert(url.clone(), e)
+    plan
+}
+
+/// Keeps what a fetch of `url` that started at `started` and ended at `done` (wall ms) got.
+priv fn finish_fetch(mut s: FeedsState, config: rss.FeedsConfig, url: str, got: Result<Vec<rss.FeedItem>, rss.FeedError>, started: u64, done: u64) {
+    if s.fetching > 0 { s.fetching -= 1 }
+    let e = s.feeds.remove(url) ?? FeedEntry {}
+    s.bytes = if s.bytes > e.bytes { s.bytes - e.bytes } else { 0 }
+    e.fetching = false
+    e.stats.fetches += 1
+    e.stats.lastFetchAt = mcpx.rfc3339_ms(started)
+    e.stats.lastFetchMs = done - started
+    match got {
+        .Ok(items) => {
+            e.items = items.clone()
+            e.bytes = items_bytes(items)
+            e.fetched_at = done
+            e.error = .None
+            e.retry_at = 0
+            e.stats.consecutiveFailures = 0
+            e.stats.lastSuccessAt = mcpx.rfc3339_ms(started)
+            e.stats.lastError = ""
+            e.stats.backingOffUntil = ""
+            e.stats.items = items.len()
+            e.stats.newestItemAt = if items.is_empty() { "" } else { mcpx.rfc3339_ms(items[0].published) }
+        },
+        .Err(err) => {
+            e.stats.failures += 1
+            e.stats.consecutiveFailures += 1
+            e.stats.lastError = err.message()
+            e.error = .Some(err.clone())
+            e.retry_at = done + config.backoff_after(e.stats.consecutiveFailures)
+            e.stats.backingOffUntil = mcpx.rfc3339_ms(e.retry_at)
+            // A failure isn't cached: the backoff decides when to try again.
+            e.fetched_at = 0
+            e.items = []
+            e.bytes = 0
+        },
+    }
+    s.bytes += e.bytes
+    s.feeds.insert(url.clone(), e)
+    // Too much item text kept: drop the feeds asked for least recently.
+    while s.bytes > config.max_cached_bytes {
+        let .Some(k) = least_recent(s, url) else { break }
+        drop_feed(mut s, k)
+    }
+}
 
 /// What a reader does next.
 priv enum FeedPlan {
@@ -99,26 +260,7 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
             let now = mcpx.wall_ms()
             let counted = first
             first = false
-            let plan = std.sync.Shared.with_mutex(state) { mut s =>
-                let e = s.feeds.remove(url) ?? FeedEntry {}
-                if counted {
-                    e.stats.requests += 1
-                    e.stats.lastRequestAt = mcpx.rfc3339_ms(now)
-                    e.requested_at = now
-                }
-                let plan = if e.fetched_at > 0 && now < e.fetched_at + config.ttl_ms {
-                    FeedPlan.Use { items: e.items.clone() }
-                } else if e.fetching {
-                    FeedPlan.Wait
-                } else if e.error.is_some() && now < e.retry_at {
-                    FeedPlan.Refuse { error: e.error.clone() ?? rss.FeedError.Unreachable { url: url.clone(), reason: "backing off" } }
-                } else {
-                    e.fetching = true
-                    FeedPlan.Fetch
-                }
-                s.feeds.insert(url.clone(), e)
-                plan
-            }
+            let plan = std.sync.Shared.with_mutex(state) { mut s => plan_read(mut s, config, url, now, counted) }
             match plan {
                 .Use { items } => return items,
                 .Refuse { error } => fail error,
@@ -131,7 +273,6 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                     let before = std.sync.Shared.with_mutex(state) { mut s => s.tls12.clone() }
                     let tls12 = before.clone()
                     let got = try rss.fetch_feed(config, url, mut tls12)
-                    let took = mcpx.wall_ms() - started
                     let done = mcpx.wall_ms()
                     // What this fetch learned: hosts that need TLS 1.2, and hosts that no longer do.
                     let gone: Vec<str> = []
@@ -143,36 +284,7 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                         for h in tls12 {
                             if !before.contains(h) && !s.tls12.contains(h) && s.tls12.len() < 1_000 { s.tls12.push(h.clone()) }
                         }
-                        let e = s.feeds.remove(url) ?? FeedEntry {}
-                        e.fetching = false
-                        e.stats.fetches += 1
-                        e.stats.lastFetchAt = mcpx.rfc3339_ms(started)
-                        e.stats.lastFetchMs = took
-                        match got {
-                            .Ok(items) => {
-                                e.items = items.clone()
-                                e.fetched_at = done
-                                e.error = .None
-                                e.retry_at = 0
-                                e.stats.consecutiveFailures = 0
-                                e.stats.lastSuccessAt = mcpx.rfc3339_ms(started)
-                                e.stats.lastError = ""
-                                e.stats.backingOffUntil = ""
-                                e.stats.items = items.len()
-                                e.stats.newestItemAt = if items.is_empty() { "" } else { mcpx.rfc3339_ms(items[0].published) }
-                            },
-                            .Err(err) => {
-                                e.stats.failures += 1
-                                e.stats.consecutiveFailures += 1
-                                e.stats.lastError = err.message()
-                                e.error = .Some(err.clone())
-                                e.retry_at = done + config.backoff_after(e.stats.consecutiveFailures)
-                                e.stats.backingOffUntil = mcpx.rfc3339_ms(e.retry_at)
-                                // A failure isn't cached: the backoff decides when to try again.
-                                e.fetched_at = 0
-                            },
-                        }
-                        s.feeds.insert(url.clone(), e)
+                        finish_fetch(mut s, config, url, got, started, done)
                     }
                     match got {
                         .Ok(items) => return items,
@@ -186,19 +298,15 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
     fn stats() -> Vec<(str, rss.FeedStats)> {
         let now = mcpx.wall_ms()
         std.sync.Shared.with_mutex(state) { mut s =>
-            let stale: Vec<str> = []
+            s.swept_at = 0
+            sweep(mut s, now)
             let out: Vec<(str, rss.FeedStats)> = []
             for k in s.feeds.keys_view() {
                 let .Some(e) = s.feeds.get_view(k) else { continue }
-                if e.requested_at + FORGET_MS < now && !e.fetching {
-                    stale.push(k.clone())
-                    continue
-                }
                 let st = e.stats.clone()
                 if e.retry_at <= now { st.backingOffUntil = "" }
                 out.push((k.clone(), st))
             }
-            for k in stale { let _ = s.feeds.remove(k) }
             out.sort_by { (a: (str, rss.FeedStats), b: (str, rss.FeedStats)) -> std.Ordering => a.0.cmp(b.0) }
             out
         }
