@@ -384,3 +384,34 @@ test "rss2mcp: the templated page is the page v56 served, byte for byte" {
         assert rss.home_page("https://rss2mcp.jamesward.dev/") == before
     }
 }
+
+test "rss2mcp: the port comes from PORT, else 8080" {
+    assert rss.port_from(.None) == 8080
+    assert rss.port_from(.Some("18080")) == 18080
+    assert rss.port_from(.Some(" 443 ")) == 443
+    assert rss.port_from(.Some("65535")) == 65535
+    for bad in ["", "0", "65536", "99999999999999999999", "-1", "80x"] {
+        assert rss.port_from(.Some(bad.clone())) == 8080
+    }
+}
+
+test "rss2mcp: the request log names each HTTP method as sent" {
+    assert http.method_name(.Get) == "GET"
+    assert http.method_name(.Head) == "HEAD"
+    assert http.method_name(.Post) == "POST"
+    assert http.method_name(.Put) == "PUT"
+    assert http.method_name(.Delete) == "DELETE"
+    assert http.method_name(.Patch) == "PATCH"
+    assert http.method_name(.Options) == "OPTIONS"
+    assert http.method_name(.Connect) == "CONNECT"
+}
+
+test "rss2mcp: LOG_LEVEL names the floor, in any case; anything else is INFO" {
+    let cases: Vec<(str, std.log.Level)> = [
+        ("", .Info), ("TRACE", .Trace), ("debug", .Debug), (" Info ", .Info), ("WARN", .Warn),
+        ("warning", .Warn), ("ERROR", .Error), ("verbose", .Info), ("5", .Info),
+    ]
+    for c in cases {
+        assert rss.level_named(c.0) == c.1
+    }
+}
