@@ -20,6 +20,11 @@ pub const rss.MAX_KEYWORD: u64 = 100
 /// The URL as `/health` shows it: without its query, which can carry a token.
 pub fn rss.url_shown(url: str) -> str { mcpx.url_shown(url) }
 
+/// Wall time `ms` (milliseconds since the epoch) as RFC 3339.
+priv fn rss.time_text(ms: u64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: (ms * 1_000_000).to_i64() })
+}
+
 /// One entry of a feed, its text already plain.
 pub struct rss.FeedItem {
     /// The RSS `guid` or Atom `id`, otherwise the link.
@@ -120,7 +125,7 @@ pub fn rss.item_published(url: str, item: rss.FeedItem) -> rss.ItemPublished {
         itemId: item.id.clone(),
         title: item.title.clone().map { move t => rss.shorten(t, rss.MAX_TITLE) },
         link: item.link.clone(),
-        published: mcpx.rfc3339_ms(item.published),
+        published: time_text(item.published),
         author: item.author.clone().map { move a => rss.shorten(a, rss.MAX_TITLE) },
         categories: cats,
         summary: summary.map { move s => rss.shorten(s, rss.MAX_SUMMARY) },
@@ -156,7 +161,7 @@ pub fn rss.item_detail(url: str, item: rss.FeedItem) -> rss.ItemDetail {
         itemId: item.id.clone(),
         title: item.title.clone(),
         link: item.link.clone(),
-        published: mcpx.rfc3339_ms(item.published),
+        published: time_text(item.published),
         author: item.author.clone(),
         categories: item.categories.clone(),
         summary: item.summary.clone().map { move s => rss.shorten(s, rss.MAX_CONTENT) },

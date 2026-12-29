@@ -209,7 +209,7 @@ priv fn plan_read(mut s: FeedsState, config: rss.FeedsConfig, url: str, client: 
     }
     if counted {
         e.stats.requests += 1
-        e.stats.lastRequestAt = mcpx.rfc3339_ms(now)
+        e.stats.lastRequestAt = time_text(now)
         e.requested_at = now
     }
     let plan = if e.fetched_at > 0 && now < e.fetched_at + config.ttl_ms {
@@ -236,7 +236,7 @@ priv fn finish_fetch(mut s: FeedsState, config: rss.FeedsConfig, url: str, got: 
     s.bytes = if s.bytes > e.bytes { s.bytes - e.bytes } else { 0 }
     e.fetching = false
     e.stats.fetches += 1
-    e.stats.lastFetchAt = mcpx.rfc3339_ms(started)
+    e.stats.lastFetchAt = time_text(started)
     e.stats.lastFetchMs = done - started
     match got {
         .Ok(items) => {
@@ -246,11 +246,11 @@ priv fn finish_fetch(mut s: FeedsState, config: rss.FeedsConfig, url: str, got: 
             e.error = .None
             e.retry_at = 0
             e.stats.consecutiveFailures = 0
-            e.stats.lastSuccessAt = mcpx.rfc3339_ms(started)
+            e.stats.lastSuccessAt = time_text(started)
             e.stats.lastError = ""
             e.stats.backingOffUntil = ""
             e.stats.items = items.len()
-            e.stats.newestItemAt = if items.is_empty() { "" } else { mcpx.rfc3339_ms(items[0].published) }
+            e.stats.newestItemAt = if items.is_empty() { "" } else { time_text(items[0].published) }
         },
         .Err(err) => {
             e.stats.failures += 1
@@ -258,7 +258,7 @@ priv fn finish_fetch(mut s: FeedsState, config: rss.FeedsConfig, url: str, got: 
             e.stats.lastError = err.message()
             e.error = .Some(err.clone())
             e.retry_at = done + config.backoff_after(e.stats.consecutiveFailures)
-            e.stats.backingOffUntil = mcpx.rfc3339_ms(e.retry_at)
+            e.stats.backingOffUntil = time_text(e.retry_at)
             // A failure isn't cached: the backoff decides when to try again.
             e.fetched_at = 0
             e.items = []
@@ -379,7 +379,7 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) ->
     let parsed = try rss.parse_feed(url, r.body.clone())
     match parsed {
         .Ok(items) => {
-            let newest = if items.is_empty() { "-" } else { mcpx.rfc3339_ms(items[0].published) }
+            let newest = if items.is_empty() { "-" } else { time_text(items[0].published) }
             std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", url), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("tls12", r.tls12)])
             items
         },
