@@ -155,7 +155,7 @@ pub fn rss.since(sub: rss.FeedSubscription, items: Vec<rss.FeedItem>, cursor: Op
         events.push(mcpx.EventEmit {
             data: std.json.encode(rss.item_published(sub.feedUrl, i)),
             event_id: rss.event_id(i.id),
-            timestamp: mcpx.rfc3339_ms(i.published),
+            timestamp: time_text(i.published),
             cursor: .Some("${i.published}"),
         })
     }
