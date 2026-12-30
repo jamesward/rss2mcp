@@ -12,7 +12,7 @@ priv fn test_hooks() -> mcpx.WebhookConfig {
 
 /// A webhook receiver: echoes the challenge and keeps the event bodies whose signature
 /// verifies, until it has `count` or `wait_ms` passed.
-priv fn receive(listener: std.os.Fd, count: u64, wait_ms: u64) -> Vec<str> needs { std.sys.Net, std.sys.Clock } {
+priv fn receive(listener: std.os.Fd, count: u64, wait_ms: u64) -> Vec<str> needs { std.sys.Net, std.sys.Clock, crypto.Crypto } {
     let out: Vec<str> = []
     let deadline = std.sys.Clock.now() + wait_ms * 1_000_000
     loop {
@@ -37,8 +37,8 @@ priv fn receive(listener: std.os.Fd, count: u64, wait_ms: u64) -> Vec<str> needs
                 let sp = (try text.find("\r\n\r\n")).ok() ?? text.len()
                 let head = text[0..sp].clone()
                 let body = if sp + 4 <= text.len() { text[sp + 4..text.len()].clone() } else { "" }
-                let delivery = mcpx.WebhookDelivery { id: header_in(head, "webhook-id"), timestamp: header_in(head, "webhook-timestamp"), signature: header_in(head, "webhook-signature"), body: body.clone() }
-                let genuine = mcpx.verify_webhook(SECRET, delivery, mcpx.wall_ms() / 1_000)
+                let headers = mcp.events.WebhookHeaders { id: header_in(head, "webhook-id"), timestamp: header_in(head, "webhook-timestamp"), signature: header_in(head, "webhook-signature") }
+                let genuine = (try mcp.events.verify_webhook(SECRET, headers, std.bytes.of_str(body).view_of(), (mcpx.wall_ms() / 1_000).to_i64())).ok() ?? false
                 let answer = if body.contains("\"type\":\"verification\"") {
                     let v = ((try std.json.Value.parse(body)).ok() ?? std.json.Value.Null).get_view("challenge") ?? std.json.Value.Null
                     "{\"challenge\":${v.encode()}}"
@@ -68,7 +68,7 @@ priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcpx.Client
     defer c.close()
     let out: Vec<str> = ["version ${c.version}", "events ${c.has_events()}", "top-level ${c.capabilities.contains("\"events\":{}")}"]
     for d in c.list_events()? {
-        out.push("type ${d.name} ${std.text.join(d.delivery.map { m => m.wire() }, ",")}")
+        out.push("type ${d.name} ${std.text.join(d.delivery.map { m => m.to_str() }, ",")}")
     }
     let feed = "http://127.0.0.1:${site}/feed.xml"
     let args = std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)}}") ?? std.json.Value.Null
@@ -102,7 +102,7 @@ priv fn session(port: u16, site: u16, hook: str) -> Vec<str> needs { mcpx.Client
 }
 
 test "rss2mcp: discovery, poll, push, webhook, get_item and health over HTTP" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
         let (hooks, hook_port) = feed_site()?
         defer std.sys.Net.close_quiet(move hooks)
         let (site_l, site) = feed_site()?
@@ -187,7 +187,7 @@ test "rss2mcp: each client IP behind the router has its own budget for new feeds
     let feeds = local_feeds()
     feeds.new_feeds_per_client_burst = 1
     feeds.new_feeds_per_client_per_minute = 1
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(feeds), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(feeds), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
         let (site_l, site) = feed_site()?
         defer std.sys.Net.close_quiet(move site_l)
         let listener = mcpx.listen_local(0)?
@@ -283,7 +283,7 @@ priv fn session_header(port: u16, agent: str) -> str needs { std.sys.Net } {
 }
 
 test "rss2mcp: ChatGPT (openai-mcp) gets its dialect on a 2025 session; others don't" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
         let listener = mcpx.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -324,7 +324,7 @@ priv fn get_root(port: u16, headers: str) -> (u16, str, str) needs { std.sys.Net
 }
 
 test "rss2mcp: a browser's GET / is the page about the server; an MCP client's isn't" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
         let listener = mcpx.listen_local(0)?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
