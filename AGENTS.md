@@ -48,7 +48,7 @@ This is a Blood package (`package.blood` + `.blood` files, namespace `rss`). Run
 ## Exceptions
 
 - `rss.JsonLog` and `rss.log_line` stay: `pkg/log` writes JSON lines only to standard error, with another shape (`ts`, `msg`, fields nested under `fields`, lowercase level), and the Heroku log drain and heroku-ops read rss2mcp's (`timestamp`, `message`, top-level fields) on standard output.
-- `rss.level_named` stays: `pkg/log`'s `log.Filter.Spec.parse(name).default_level` gives the same level for every `LOG_LEVEL` name (its v0.0.27 source; `server_tests.blood` checks ours on those names), but depending on `pkg/log` means granting it `Clock`, `Env`, `Fs` and `Stdio` for one pure function.
+- `rss.level_named` stays: `pkg/log`'s `log.Filter.Spec.parse(name).default_level` gives the same level for every `LOG_LEVEL` name (its v0.0.28 source; `server_tests.blood` checks ours on those names), but depending on `pkg/log` means granting it `Clock`, `Env`, `Fs` and `Stdio` for one pure function.
 - `rss.shorten` stays: `std.text` has no cut to a number of code points with an ellipsis (`otel.truncate_utf8` cuts bytes, without one).
 - The feed cache in `feeds.blood` (`FeedsState`, `least_recent`, `sweep`) stays: `pkg/cache`'s `Cache` and `Loading` pick victims by their policy alone, while a feed being fetched must not be dropped, and an entry also holds the feed's fetch state, failure count and `/health` stats.
 - `rss.FeedsConfig.backoff_after` stays: `pkg/schedule`'s `Driver` is a stateful schedule stepped per attempt, while a feed's wait comes from its count of failures in a row, kept in the cache entry.

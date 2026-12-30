@@ -4,8 +4,8 @@ Lock {
       name: "crypto"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:af00622aba5fb0bfcf51ee42ca4ca2c5e69a596cde2d53a7b727f53084a3a581"
       path: "pkg/crypto"
     }
@@ -14,8 +14,8 @@ Lock {
       url: "https://github.com/jamesward/blood-feed"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "ab6d09fb7920c42f37512a58012e6ad5b969ecea"
-      hash: "blake3:e50ef07aa4de439aabeae9d1e739c9237dbfbd1581ae22813c226f3db0e2a068"
+      commit: "a1a3ee09abc5b03170c78b55e3bf9e53b72f9c2c"
+      hash: "blake3:26faf640240f5d0124726b8b768bcedb0d6c7833f55d34f2290f5e73dbd0f474"
       deps: ["whatwg", "xml"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
@@ -24,8 +24,8 @@ Lock {
       url: "https://github.com/jamesward/blood-fetch"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "ba4ee807d60a1eefb847c49850b211055141d6b9"
-      hash: "blake3:dd470a7bff800ea0d3100bc3a321cd53dd4272d02044dceaaa3ed549bd0c87fd"
+      commit: "1e511fa0b251a115d2d0800ad3a0558dd79aed23"
+      hash: "blake3:e3eb74f8288bc671306c4c09d53f49bf25a296522329e1c79bcde5e3af644a4c"
       deps: ["http", "http.tls", "tls"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
@@ -33,8 +33,8 @@ Lock {
       name: "html"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:7b44134901587554e30a2448af4589fe8e8bf7d1c7ee732c5e4f19dc48d4404c"
       path: "pkg/html"
     }
@@ -42,8 +42,8 @@ Lock {
       name: "http"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:f5ffc6d8b65db77945d09d02f06f6831aa0c194062d2b468979c3ae94b0bf827"
       path: "pkg/http"
       deps: ["html", "schedule", "tls", "tls.io"]
@@ -53,8 +53,8 @@ Lock {
       name: "http.tls"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:71e4ed003af95e8122964961ddf3db4d8656532f1786a88ec194b3d5b4db852f"
       path: "pkg/http/tls"
       deps: ["http", "tls", "tls.io"]
@@ -65,8 +65,8 @@ Lock {
       url: "https://github.com/jamesward/blood-jwt"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "a62a660c4d8a637b04c0c18c192487c18f7de3b5"
-      hash: "blake3:bc9b386b4bbb3f79b01f021e501971cb2a3e1ed8e233280d91c033c362b95cb8"
+      commit: "d39b8dd9606ac357a2a914e8b5e2e8d2f565580e"
+      hash: "blake3:2ecff1999f225c42960107e74ea6c2a76c9d4baf54bd35b5c17ce5ab512272f9"
       deps: ["http", "http.tls", "jwt", "tls"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
@@ -74,8 +74,8 @@ Lock {
       name: "jsonrpc"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:cb9229022785377d66051cea96c768061b726522b2edb8c54377a18d655b85aa"
       path: "pkg/jsonrpc"
     }
@@ -83,9 +83,9 @@ Lock {
       name: "jwt"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
-      hash: "blake3:844bb82750e004b84d43e665fcbab05d236938a782a54801e172c1224ab22d27"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:e87440303fac1d6f10a6dee242a44c9c017bee62685bfd425e6e0f621b439a75"
       path: "pkg/jwt"
       deps: ["crypto"]
     }
@@ -93,8 +93,8 @@ Lock {
       name: "mcp"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:d6171105c9f840e65074680398f3bc3c23e3b128de9a33ffdaa9d7c4ae728242"
       path: "pkg/mcp"
       deps: ["jsonrpc"]
@@ -103,8 +103,8 @@ Lock {
       name: "mcp.client"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:f5b8d7df26a6cbdbc6341111a8b68575ee0b8c024daffe672e368a7def113476"
       path: "pkg/mcp/client"
       deps: ["jsonrpc", "mcp"]
@@ -113,8 +113,8 @@ Lock {
       name: "mcp.events"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:0b2dfb41c9188a29eff379f23b39c3cdc581ad450acf0a197a22e6a287a604ed"
       path: "pkg/mcp/events"
       deps: ["crypto", "jsonrpc", "mcp", "mcp.client"]
@@ -123,9 +123,9 @@ Lock {
       name: "mcp.http"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
-      hash: "blake3:168ba75d5989af440aad75a41fe456b31fbc732960cad8a3cb4796c7482fc7c6"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:4136f077743676268eac2641762c90de37bd586cd6fae0be2fa89d67bc90f562"
       path: "pkg/mcp/http"
       deps: ["http", "jsonrpc", "mcp", "mcp.client"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
@@ -134,17 +134,17 @@ Lock {
       name: "mcp.oauth"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
-      hash: "blake3:4751b53612fdb76796cc419d52b359331842b5cdf27a972047a164f1de401bba"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:5a244e268e627c9e11d684a21e7b5b6178c0d58eea11ac8a0864bba0793e6adb"
       path: "pkg/mcp/oauth"
     }
     LockedDep {
       name: "mcp.skills"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:9418601e310f99e6b9e709adb1716f3e2fc57547e664ff7292a52e65eb232d94"
       path: "pkg/mcp/skills"
       deps: ["jsonrpc", "mcp", "mcp.client", "yaml"]
@@ -153,9 +153,9 @@ Lock {
       name: "mcp.tasks"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
-      hash: "blake3:e96c68cea95f414cda596948cd595eb7724c986616c6d8df2f8e9e1de876a7c1"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:512ecca385c09b0c8e7b297475d6f28e2fd10d75864ac5d4effc67f4db4a2385"
       path: "pkg/mcp/tasks"
       deps: ["jsonrpc", "mcp", "mcp.client"]
     }
@@ -164,8 +164,8 @@ Lock {
       url: "https://github.com/jamesward/blood-mcp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "9670b15e9b74192c35c2b074114abc663b4f9985"
-      hash: "blake3:832a8acae3f057a6fd277a8c4d0ba07067e2dd4b397242b3c74ef570254b3c9a"
+      commit: "b0326d3704337483a69ab0921e03c7e60c9e02bc"
+      hash: "blake3:698cdc5af1498132ae22fce0c2c341b0d456c3361f8a5daf6ecd27a6eb287739"
       deps: ["crypto", "http", "http.tls", "jose", "jsonrpc", "mcp", "mcp.client", "mcp.events", "mcp.http", "mcp.oauth", "mcp.skills", "mcp.tasks", "tls", "yaml"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }
@@ -173,8 +173,8 @@ Lock {
       name: "ratelimit"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:ce285514c31351f8cdf51a6c8b71adce27287eafd7dbd6cb4e58e4190c6bd7e8"
       path: "pkg/ratelimit"
     }
@@ -182,7 +182,7 @@ Lock {
       name: "schedule"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:f100f2c5ecd7f5d72a682e2fef1eb601c3da48ea545c9463973704b392633b54"
       path: "pkg/schedule"
       caps: [.Clock]
@@ -191,8 +191,8 @@ Lock {
       name: "tar"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:185f5ca0d65958ea15a82a1d455f2139731c87d75ad0ab2afc330c512b15ba69"
       path: "pkg/tar"
       test_only: true
@@ -202,8 +202,8 @@ Lock {
       url: "https://github.com/jamesward/blood-testcontainers"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "e6554e0947e3a7d6519d1c8b58bfaad019d77c3b"
-      hash: "blake3:20bccca8a30e34e6440231b11179c1aa68809f322e26364bdf82eae0266cb4fe"
+      commit: "3cf37a9bdb9805f2e1a968c80e11ac068181428f"
+      hash: "blake3:304b6136076b2c482b760c7a5550cee0f0c26ccc9f3433dda1a5f138db7ba343"
       deps: ["http", "tar"]
       test_only: true
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
@@ -212,9 +212,9 @@ Lock {
       name: "tls"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
-      hash: "blake3:6c315a5e53211887be3b0b0edb6c065fd3a0482acc2735fdf66d8bd797dd152b"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:e819c8b5ba13c7f8092233cdf04727fa7374ea8a5cf4ad6a2a654943867ce2b1"
       path: "pkg/tls"
       caps: [.Fs]
     }
@@ -222,7 +222,7 @@ Lock {
       name: "tls.io"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:4e404bf6519c07ed4a0746f857b697c0511b27ac3f58b47780401f0741fff9e1"
       path: "pkg/tls/io"
       deps: ["tls"]
@@ -233,16 +233,16 @@ Lock {
       url: "https://github.com/jamesward/blood-html"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "7d81912e3a7b4dbfb9368aee8918643972bfb02a"
-      hash: "blake3:71ffea4fd8d7f8ba1982e1bd70f60fc7e59cb5265cedafe1c449b82d9804eb32"
+      commit: "280fd2e9788aeeef56dbf85420ef4b6f0c7ebb16"
+      hash: "blake3:079390d9906c22fd9072d51ad2daeb9792e012209ab45ea7ad34e45d8dd17859"
       deps: ["html"]
     }
     LockedDep {
       name: "xml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:3b506fbfcd628df1b25dc3dc103d4e9fce9713cfde75a7734928b69f1f9c1637"
       path: "pkg/xml"
     }
@@ -250,8 +250,8 @@ Lock {
       name: "yaml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:ea61ae24e3c8f1196f5ed30cb66cdb72cfe3bf1842b005eb53c4eed0151d4660"
       path: "pkg/yaml"
     }
