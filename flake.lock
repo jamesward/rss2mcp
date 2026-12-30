@@ -7,16 +7,17 @@
       "locked": {
         "lastModified": 1798626066,
         "narHash": "sha256-31cRYg2aDdFtM1wdOZkId6vcKxAVZjmUSrvDrNwjRSw=",
-        "owner": "grisetio",
-        "repo": "blood-nix",
+        "ref": "refs/tags/v0.9.0",
         "rev": "3cc99310b739208e63d6e4b38e6e0be368af7a5d",
-        "type": "github"
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/grisetio/blood-nix"
       },
       "original": {
-        "owner": "grisetio",
-        "ref": "v0.9.0",
-        "repo": "blood-nix",
-        "type": "github"
+        "ref": "refs/tags/v0.9.0",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/grisetio/blood-nix"
       }
     },
     "nixpkgs": {

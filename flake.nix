@@ -2,7 +2,7 @@
   description = "rss2mcp";
 
   inputs = {
-    blood-nix.url = "github:grisetio/blood-nix/v0.9.0";
+    blood-nix.url = "git+https://github.com/grisetio/blood-nix?ref=refs/tags/v0.9.0&shallow=1";
     nixpkgs.follows = "blood-nix/nixpkgs";
   };
 
