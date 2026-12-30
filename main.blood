@@ -51,6 +51,8 @@ pub fn main() -> u8 {
         let level = rss.level_named(std.sys.Env.var("LOG_LEVEL") ?? "")
         let port = rss.port_from(std.sys.Env.var("PORT"))
         provide {
+            tls.Unaudited,
+            crypto.Unaudited,
             std.tasks.Tasks = std.tasks.PoolTasks,
             rss.JsonLog(level),
             mcpx.Sessions.Memory,

@@ -57,7 +57,7 @@ priv fn read_feed(url: str) -> Result<Vec<rss.FeedItem>, rss.FeedError> needs { 
 }
 
 test "feeds: reads a feed over HTTP, follows redirects, and shares one fetch per ttl" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(local_feeds()) } {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(local_feeds()) } {
         let (site, port) = feed_site()?
         defer std.sys.Net.close_quiet(move site)
         let base = "http://127.0.0.1:${port}"
@@ -82,7 +82,7 @@ test "feeds: reads a feed over HTTP, follows redirects, and shares one fetch per
 }
 
 test "feeds: what a feed site's failures are" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(local_feeds()) } {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(local_feeds()) } {
         let (site, port) = feed_site()?
         defer std.sys.Net.close_quiet(move site)
         let base = "http://127.0.0.1:${port}"
@@ -113,7 +113,7 @@ test "feeds: what a feed site's failures are" {
 }
 
 test "feeds: a host at a non-public address is refused" {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(rss.FeedsConfig { tls12_fallback: false }) } {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(rss.FeedsConfig { tls12_fallback: false }) } {
         let (site, port) = feed_site()?
         defer std.sys.Net.close_quiet(move site)
         let r = scope {
