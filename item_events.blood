@@ -74,7 +74,7 @@ pub fn rss.subscription_of(arguments: std.json.Value) -> rss.FeedSubscription fa
             for k in ks {
                 let t = k.trim().lower()
                 if t.is_empty() { fail mcpx.EventError.InvalidParams { message: "A keyword can't be blank" } }
-                if rss.shorten(t, rss.MAX_KEYWORD) != t { fail mcpx.EventError.InvalidParams { message: "A keyword can be at most ${rss.MAX_KEYWORD} characters" } }
+                if std.text.char_count(t) > rss.MAX_KEYWORD { fail mcpx.EventError.InvalidParams { message: "A keyword can be at most ${rss.MAX_KEYWORD} characters" } }
                 out.push(t)
             }
             .Some(out)
