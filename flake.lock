@@ -5,16 +5,16 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798626066,
-        "narHash": "sha256-31cRYg2aDdFtM1wdOZkId6vcKxAVZjmUSrvDrNwjRSw=",
-        "ref": "refs/tags/v0.9.0",
-        "rev": "3cc99310b739208e63d6e4b38e6e0be368af7a5d",
+        "lastModified": 1798753078,
+        "narHash": "sha256-4piJksxxsGeOK4K+tvehRg/a5G9MTGMMHbDdIuaeILw=",
+        "ref": "refs/tags/v0.10.0",
+        "rev": "c124a2a3b0edd6a72fd8c45dd3cbafe2fd212796",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/grisetio/blood-nix"
       },
       "original": {
-        "ref": "refs/tags/v0.9.0",
+        "ref": "refs/tags/v0.10.0",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/grisetio/blood-nix"
