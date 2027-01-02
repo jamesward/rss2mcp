@@ -121,3 +121,19 @@ test "item events: a server too busy for a new feed is a limit, and may pass" {
     assert e.transient()
     assert rss.event_error(true, e) is mcpx.EventError.ResourceExhausted { .. }
 }
+
+test "a feed's error, as the subscriber and blood-mcp's refusal line see it, has no query" {
+    let u = "https://example.com/feed.xml?token=s3cret"
+    let refused = match rss.event_error(true, rss.FeedError.HttpStatus { url: u.clone(), status: 404 }) {
+        .InvalidParams { message } => message,
+        _ => "",
+    }
+    assert refused.contains("https://example.com/feed.xml")
+    assert !refused.contains("s3cret")
+    let upstream = match rss.event_error(false, rss.FeedError.Unreachable { url: u.clone(), reason: "timeout" }) {
+        .Upstream { message, .. } => message,
+        _ => "",
+    }
+    assert upstream.contains("https://example.com/feed.xml")
+    assert !upstream.contains("s3cret")
+}

@@ -66,7 +66,7 @@ pub layer rss.ItemEvents(poll_ms: u64): mcpx.Events needs { rss.Feeds, std.Log, 
 pub fn rss.subscription_of(arguments: std.json.Value) -> rss.FeedSubscription fails { mcpx.EventError } {
     let sub = mcpx.event_args<rss.FeedSubscription>(arguments)?
     let url = rss.feed_url(sub.feedUrl) catch {
-        e => fail mcpx.EventError.InvalidParams { message: e.message() },
+        e => fail mcpx.EventError.InvalidParams { message: e.shown() },
     }
     let keywords: Option<Vec<str>> = match sub.keywords {
         .None => .None,
@@ -89,18 +89,19 @@ pub fn rss.subscription_of(arguments: std.json.Value) -> rss.FeedSubscription fa
 /// new, so a feed that answers but isn't one (a 4xx, not RSS or Atom, too large, a redirect
 /// loop, no dated items) is a bad argument. With a cursor it was a feed, so the failure is an
 /// upstream one, which a push or webhook subscription reports and keeps checking past. An
-/// unreachable host or a 5xx may pass, so it's upstream either way.
+/// unreachable host or a 5xx may pass, so it's upstream either way. The message shows the URL
+/// without its query, which can carry a token: blood-mcp logs a refusal's message.
 pub fn rss.event_error(fresh: bool, e: rss.FeedError) -> mcpx.EventError {
     match e {
-        .Blocked { .. } => mcpx.EventError.Forbidden { reason: e.message() },
-        .Invalid { .. } => mcpx.EventError.InvalidParams { message: e.message() },
+        .Blocked { .. } => mcpx.EventError.Forbidden { reason: e.shown() },
+        .Invalid { .. } => mcpx.EventError.InvalidParams { message: e.shown() },
         .HttpStatus { status, .. } => {
-            if fresh && status < 500 { mcpx.EventError.InvalidParams { message: e.message() } } else { mcpx.EventError.Upstream { message: e.message(), data: "" } }
+            if fresh && status < 500 { mcpx.EventError.InvalidParams { message: e.shown() } } else { mcpx.EventError.Upstream { message: e.shown(), data: "" } }
         },
         .Unparseable { .. } | .TooLarge { .. } | .TooManyRedirects { .. } | .Undated { .. } => {
-            if fresh { mcpx.EventError.InvalidParams { message: e.message() } } else { mcpx.EventError.Upstream { message: e.message(), data: "" } }
+            if fresh { mcpx.EventError.InvalidParams { message: e.shown() } } else { mcpx.EventError.Upstream { message: e.shown(), data: "" } }
         },
-        .Unreachable { .. } => mcpx.EventError.Upstream { message: e.message(), data: "" },
+        .Unreachable { .. } => mcpx.EventError.Upstream { message: e.shown(), data: "" },
         .Busy { .. } => mcpx.EventError.ResourceExhausted { limit: "feeds", max: 0 },
     }
 }
