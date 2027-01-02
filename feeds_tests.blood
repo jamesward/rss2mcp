@@ -53,7 +53,7 @@ priv fn local_feeds() -> rss.FeedsConfig {
 }
 
 priv fn read_feed(url: str) -> Result<Vec<rss.FeedItem>, rss.FeedError> needs { rss.Feeds } {
-    try rss.Feeds.items(url, mcpx.ANONYMOUS_CLIENT)
+    try rss.Feeds.items(url, rss.Caller { client: mcpx.ANONYMOUS_CLIENT })
 }
 
 test "feeds: reads a feed over HTTP, follows redirects, and shares one fetch per ttl" {

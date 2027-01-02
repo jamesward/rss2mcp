@@ -357,6 +357,107 @@ test "rss2mcp: the request log carries the router's X-Request-ID, and a request 
     }
 }
 
+/// The Heroku-form X-Request-ID the MCP test sends (`mcpx.request_id_of` takes it).
+priv const MCP_REQUEST_ID: str = "f9ed4675f1c53513c61a3b3b4e25b4c0"
+
+/// Over HTTP, with `headers`: `get_item` on `feed` for `item`, then, if `hook` isn't empty, an
+/// `events/poll` of `feed` from cursor `0` (which finds its items) and a webhook subscription.
+priv fn tool_then_subscribe(port: u16, headers: Vec<(str, str)>, feed: str, item: str, hook: str) -> bool needs { mcpx.ClientIo } fails { mcpx.ClientError } {
+    let c = mcpx.Client.connect(mcpx.ClientConfig { url: "http://localhost:${port}/", headers: headers.clone() })?
+    defer c.close()
+    let got = c.call_tool(rss.GET_ITEM, std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)},\"itemId\":${std.json.encode(item)}}") ?? std.json.Value.Null)?
+    if hook.is_empty() { return got.is_error != .Some(true) }
+    let args = std.json.Value.parse("{\"feedUrl\":${std.json.encode(feed)}}") ?? std.json.Value.Null
+    let polled = c.poll_events(rss.EVENT_NAME, args, .Some("0"), 0)?
+    let grant = c.subscribe_webhook(rss.EVENT_NAME, args, hook, SECRET, .None, .None)?
+    got.is_error != .Some(true) && polled.events.len() == 2 && grant.id.starts_with("sub_")
+}
+
+/// The records with message `msg` about `feed` (`feed` or `url` empty for any).
+priv fn records_of(msg: str, feed: str) -> Vec<std.log.Record> needs { std.sim.Log } {
+    let out: Vec<std.log.Record> = []
+    for r in std.sim.Log.events() {
+        if r.msg == msg && (feed.is_empty() || rss.field_of(r, "feed") == feed) { out.push(r.clone()) }
+    }
+    out
+}
+
+/// Waits until a record `msg` about `feed` is logged, or `wait_ms` passes.
+priv fn wait_for_record(msg: str, feed: str, wait_ms: u64) needs { std.sim.Log, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + wait_ms * 1_000_000
+    while records_of(msg, feed).is_empty() && std.sys.Clock.now() < deadline {
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+test "rss2mcp: an MCP request's lines carry its X-Request-ID; one without it and background checks have none" {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Sim, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+        let (hooks, hook_port) = feed_site()?
+        defer std.sys.Net.close_quiet(move hooks)
+        let (site_l, site) = feed_site()?
+        defer std.sys.Net.close_quiet(move site_l)
+        let listener = mcpx.listen_local(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        // The receiver answers the subscription's verification; a subscription from now gets
+        // no events.
+        let rss_feed = "http://127.0.0.1:${site}/feed.xml"
+        let atom_feed = "http://127.0.0.1:${site}/atom.xml"
+        let (tagged, plain, delivered) = scope {
+            let feeds = fork { serve_feeds(site_l) }
+            defer std.tasks.Task.cancel(move feeds)
+            let server = fork {
+                provide { mcpx.Resources.None, mcpx.Prompts.None, mcpx.Completions.None, mcpx.TokenVerifier.None, rss.Routes } {
+                    mcpx.serve_http_with(rss.server(), mcpx.HttpConfig { path: "/", workers: 8, allowed_hosts: ["*"] }, .None, listener)
+                }
+            }
+            defer std.tasks.Task.cancel(move server)
+            let receiver = fork { receive(hooks, 1, 1_000) }
+            let (tagged, plain) = provide { mcpx.InputHandler.None, http.TlsNone, http.DnsLookup } {
+                (
+                    try tool_then_subscribe(port, [("X-Request-ID", MCP_REQUEST_ID)], rss_feed, "older-guid", "http://127.0.0.1:${hook_port}/in"),
+                    try tool_then_subscribe(port, [], atom_feed, "urn:example:1", ""),
+                )
+            }
+            let delivered = std.tasks.Task.join_ok(move receiver)
+            // A background check of the webhook subscription (every 200 ms).
+            wait_for_record("Feed check found nothing new", rss.url_shown(rss_feed), 10_000)
+            (tagged, plain, delivered)
+        }
+        assert tagged.ok() == .Some(true)
+        assert plain.ok() == .Some(true)
+        assert delivered.is_empty()
+        let rss_shown = rss.url_shown(rss_feed)
+        let atom_shown = rss.url_shown(atom_feed)
+        // With the header: the fetch get_item started, get_item's own line, the events/poll
+        // check, and blood-mcp's events/subscribe line.
+        let fetched = records_of("Feed fetched", rss_shown)
+        assert fetched.len() == 1
+        assert rss.field_of(fetched[0], "request_id") == MCP_REQUEST_ID
+        let answered = records_of("get_item answered", rss_shown)
+        assert answered.len() == 1
+        assert rss.field_of(answered[0], "request_id") == MCP_REQUEST_ID
+        let found = records_of("Feed check found new items", rss_shown)
+        assert found.len() == 1
+        assert rss.field_of(found[0], "request_id") == MCP_REQUEST_ID
+        assert rss.field_of(found[0], "cursor_in") == "\"0\""
+        let granted = records_of("events/subscribe granted", "")
+        assert granted.len() == 1
+        assert rss.field_of(granted[0], "request_id") == MCP_REQUEST_ID
+        // Without it: none.
+        let fetched_plain = records_of("Feed fetched", atom_shown)
+        assert fetched_plain.len() == 1
+        assert !rss.has_field(fetched_plain[0], "request_id")
+        let answered_plain = records_of("get_item answered", atom_shown)
+        assert answered_plain.len() == 1
+        assert !rss.has_field(answered_plain[0], "request_id")
+        // The webhook subscription's background checks are outside any request.
+        let background = records_of("Feed check found nothing new", rss_shown)
+        assert !background.is_empty()
+        for r in background { assert !rss.has_field(r, "request_id") }
+    }
+}
+
 /// `GET /` on `port` with `headers`; answers the status, the head and the body.
 priv fn get_root(port: u16, headers: str) -> (u16, str, str) needs { std.sys.Net } {
     let got = try {

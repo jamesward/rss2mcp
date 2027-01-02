@@ -13,6 +13,15 @@ pub fn rss.level_named(name: str) -> std.log.Level {
     }
 }
 
+/// `fields`, after the `request_id` of the request they are logged for. A line outside a
+/// request, or for one without `X-Request-ID`, has none.
+pub fn rss.in_request(request_id: str, fields: [std.log.Field]) -> Vec<std.log.Field> {
+    let out: Vec<std.log.Field> = []
+    if !request_id.is_empty() { out.push(.Str("request_id", request_id.clone())) }
+    for f in fields { out.push(f) }
+    out
+}
+
 /// One log line, without its newline.
 pub fn rss.log_line(at: str, level: std.log.Level, target: str, msg: str, fields: [std.log.Field]) -> str {
     let out = "{\"timestamp\":${std.json.encode(at)},\"level\":\"${level.as_str().upper()}\""

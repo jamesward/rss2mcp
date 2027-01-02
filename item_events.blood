@@ -31,7 +31,9 @@ pub layer rss.ItemEvents(poll_ms: u64): mcpx.Events needs { rss.Feeds, std.Log, 
         let sub = rss.subscription_of(req.arguments)?
         let cursor_in = mcpx.cursor_json(req.cursor)
         let keywords = std.text.join(sub.keywords ?? [], ",")
-        let got = try rss.Feeds.items(sub.feedUrl, req.client)
+        // A background webhook check has no request: its id is "".
+        let who = rss.Caller { client: req.client.clone(), request_id: req.http_request_id.clone() }
+        let got = try rss.Feeds.items(sub.feedUrl, who)
         let items = match got {
             .Ok(items) => items,
             .Err(e) => {
@@ -39,16 +41,16 @@ pub layer rss.ItemEvents(poll_ms: u64): mcpx.Events needs { rss.Feeds, std.Log, 
                 // a client resubscribing with its cursor while the feed is down is subscribed,
                 // and the next check that reads it delivers what was missed.
                 if req.cursor.is_some() && e.transient() {
-                    std.Log.log(.Warn, "rss.events", "Feed check failed, keeping the cursor", [.Str("feed", rss.url_shown(sub.feedUrl)), .Str("cursor_in", cursor_in), .Str("error", e.shown())])
+                    std.Log.log(.Warn, "rss.events", "Feed check failed, keeping the cursor", rss.in_request(who.request_id, [.Str("feed", rss.url_shown(sub.feedUrl)), .Str("cursor_in", cursor_in), .Str("error", e.shown())]))
                     return mcpx.EventBatch { cursor: req.cursor.clone() }
                 }
                 let refused = rss.event_error(req.cursor.is_none(), e)
-                std.Log.log(.Warn, "rss.events", "Feed check failed", [.Str("feed", rss.url_shown(sub.feedUrl)), .Str("cursor_in", cursor_in), .Str("error", e.shown())])
+                std.Log.log(.Warn, "rss.events", "Feed check failed", rss.in_request(who.request_id, [.Str("feed", rss.url_shown(sub.feedUrl)), .Str("cursor_in", cursor_in), .Str("error", e.shown())]))
                 fail refused
             },
         }
         let batch = rss.since(sub, items, req.cursor, req.max_age_ms, req.max_events, mcpx.wall_ms())
-        let fields: [std.log.Field] = [.Str("feed", rss.url_shown(sub.feedUrl)), .Str("keywords", keywords), .Str("cursor_in", cursor_in), .Str("cursor_out", mcpx.cursor_json(batch.cursor)), .Uint("items", items.len()), .Uint("events", batch.events.len()), .Bool("truncated", batch.truncated), .Bool("has_more", batch.has_more)]
+        let fields = rss.in_request(who.request_id, [.Str("feed", rss.url_shown(sub.feedUrl)), .Str("keywords", keywords), .Str("cursor_in", cursor_in), .Str("cursor_out", mcpx.cursor_json(batch.cursor)), .Uint("items", items.len()), .Uint("events", batch.events.len()), .Bool("truncated", batch.truncated), .Bool("has_more", batch.has_more)])
         if !batch.events.is_empty() {
             std.Log.log(.Info, "rss.events", "Feed check found new items", fields)
         } else if req.cursor.is_none() {

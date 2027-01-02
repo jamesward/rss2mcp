@@ -68,10 +68,19 @@ pub struct rss.FeedStats {
     @std.Json(omit_empty: true) pub newestItemAt: str = ""
 }
 
+/// Who asks for a feed, for the budget and the log.
+pub struct rss.Caller {
+    /// See `mcpx.client_key`: for the budget for new feeds per client.
+    pub client: str = ""
+    /// The MCP request's `X-Request-ID` (`mcpx.Ctx.http_request_id`,
+    /// `mcpx.EventRequest.http_request_id`), logged as `request_id`; `""` outside a request.
+    pub request_id: str = ""
+}
+
 /// Reads a feed's items, newest first.
 pub shareable service rss.Feeds {
-    /// `client` (see `mcpx.client_key`) is who asked, for the budget for new feeds per client.
-    fn items(url: str, client: str) -> Vec<rss.FeedItem> fails { rss.FeedError };
+    /// A fetch it starts logs `who.request_id`; one it shares logs its starter's.
+    fn items(url: str, who: rss.Caller) -> Vec<rss.FeedItem> fails { rss.FeedError };
     /// How reading each feed asked for in the last hour has gone.
     fn stats() -> Vec<(str, rss.FeedStats)>;
 }
@@ -286,14 +295,14 @@ priv enum FeedPlan {
 pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
     let state: std.sync.Shared<std.sync.Mutex<FeedsState>> = std.sync.Shared.new_mutex<FeedsState>(FeedsState {})
 
-    fn items(url: str, client: str) -> Vec<rss.FeedItem> fails { rss.FeedError } {
+    fn items(url: str, who: rss.Caller) -> Vec<rss.FeedItem> fails { rss.FeedError } {
         let first = true
         let give_up = std.sys.Clock.now() + (config.timeout_ms + 5_000) * 1_000_000
         loop {
             let now = mcpx.wall_ms()
             let counted = first
             first = false
-            let plan = std.sync.Shared.with_mutex(state) { mut s => plan_read(mut s, config, url, client, now, counted) }
+            let plan = std.sync.Shared.with_mutex(state) { mut s => plan_read(mut s, config, url, who.client, now, counted) }
             match plan {
                 .Use { items } => return items,
                 .Refuse { error } => fail error,
@@ -305,7 +314,7 @@ pub layer rss.Feeds.Http(config: rss.FeedsConfig): rss.Feeds needs { std.Log, st
                     let started = mcpx.wall_ms()
                     let before = std.sync.Shared.with_mutex(state) { mut s => s.tls12.clone() }
                     let tls12 = before.clone()
-                    let got = try rss.fetch_feed(config, url, mut tls12)
+                    let got = try rss.fetch_feed(config, url, mut tls12, who.request_id)
                     let done = mcpx.wall_ms()
                     // What this fetch learned: hosts that need TLS 1.2, and hosts that no longer do.
                     let gone: Vec<str> = []
@@ -363,8 +372,8 @@ pub fn rss.FeedsConfig.fetch_config(c: rss.FeedsConfig) -> fetch.Config {
 /// Fetches and parses the feed at `url` with blood-fetch: every hop's address is checked as
 /// it's connected to, and a host that resolves to a non-public address is `Blocked`. `tls12`
 /// lists hosts known to speak only TLS 1.2; a host found to need it is added, and one found to
-/// have moved to TLS 1.3 is removed.
-pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) -> Vec<rss.FeedItem> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, tls.Tls } fails { rss.FeedError } {
+/// have moved to TLS 1.3 is removed. Its lines carry `request_id` when it's not empty.
+pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>, request_id: str = "") -> Vec<rss.FeedItem> needs { std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, tls.Tls } fails { rss.FeedError } {
     let started = std.sys.Clock.now()
     let got = try fetch.get(config.fetch_config(), url, mut tls12)
     let ms = (std.sys.Clock.now() - started) / 1_000_000
@@ -372,7 +381,7 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) ->
         .Ok(r) => r,
         .Err(e) => {
             let err = rss.feed_error(e)
-            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", rss.url_shown(url)), .Str("error", err.shown()), .Uint("duration_ms", ms)])
+            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", rss.in_request(request_id, [.Str("feed", rss.url_shown(url)), .Str("error", err.shown()), .Uint("duration_ms", ms)]))
             fail err
         },
     }
@@ -380,11 +389,11 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) ->
     match parsed {
         .Ok(items) => {
             let newest = if items.is_empty() { "-" } else { time_text(items[0].published) }
-            std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", rss.url_shown(url)), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("tls12", r.tls12)])
+            std.Log.log(.Info, "rss.feeds", "Feed fetched", rss.in_request(request_id, [.Str("feed", rss.url_shown(url)), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("tls12", r.tls12)]))
             items
         },
         .Err(e) => {
-            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", rss.url_shown(url)), .Str("error", e.shown()), .Uint("duration_ms", ms)])
+            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", rss.in_request(request_id, [.Str("feed", rss.url_shown(url)), .Str("error", e.shown()), .Uint("duration_ms", ms)]))
             fail e
         },
     }

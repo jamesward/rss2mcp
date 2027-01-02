@@ -17,12 +17,13 @@ pub layer rss.Tools: mcpx.Tools needs { rss.Feeds, std.Log } {
     fn call(ctx: mcpx.Ctx, name: str, args: std.json.Value) -> mcpx.CallToolResult fails { mcpx.ToolError, jsonrpc.RpcError } {
         if name != rss.GET_ITEM { fail mcpx.not_found("tool ${name}") }
         let input = mcpx.decode_args<rss.GetItem>(args)?
+        let who = rss.Caller { client: ctx.client.clone(), request_id: ctx.http_request_id.clone() }
         let url = rss.feed_url(input.feedUrl) catch {
             e => fail mcpx.ToolError { message: e.message() },
         }
-        let items = rss.Feeds.items(url, ctx.client) catch {
+        let items = rss.Feeds.items(url, who) catch {
             e => {
-                std.Log.log(.Warn, "rss.tools", "get_item failed", [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Str("error", e.shown())])
+                std.Log.log(.Warn, "rss.tools", "get_item failed", rss.in_request(who.request_id, [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Str("error", e.shown())]))
                 fail mcpx.ToolError { message: e.message() }
             },
         }
@@ -31,12 +32,12 @@ pub layer rss.Tools: mcpx.Tools needs { rss.Feeds, std.Log } {
         } else {
             let message = "${url} no longer lists the item ${input.itemId}"
             let shown = "${rss.url_shown(url)} no longer lists the item ${input.itemId}"
-            std.Log.log(.Warn, "rss.tools", "get_item failed", [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Str("error", shown)])
+            std.Log.log(.Warn, "rss.tools", "get_item failed", rss.in_request(who.request_id, [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Str("error", shown)]))
             fail mcpx.ToolError { message }
         }
         let detail = rss.item_detail(url, item)
         let json = std.json.encode(detail)
-        std.Log.log(.Info, "rss.tools", "get_item answered", [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Uint("content_chars", (detail.content ?? "").len())])
+        std.Log.log(.Info, "rss.tools", "get_item answered", rss.in_request(who.request_id, [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Uint("content_chars", (detail.content ?? "").len())]))
         mcpx.CallToolResult { content: [mcpx.text(json)], structured: json }
     }
 }
