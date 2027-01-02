@@ -75,7 +75,12 @@ pub fn main() -> u8 {
                 },
             }
             defer std.sys.Net.close_quiet(move listener)
-            mcpx.serve_http_with(rss.server(), rss.http_config(), .None, listener)
+            mcpx.try_serve_http_with(rss.server(), rss.http_config(), .None, listener) catch {
+                e => {
+                    std.Log.log(.Error, "rss", "Serving stopped", [.Str("error", std.text.show(e))])
+                    return 1
+                },
+            }
         }
     }
     0

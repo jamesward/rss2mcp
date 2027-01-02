@@ -22,7 +22,7 @@ pub layer rss.Tools: mcpx.Tools needs { rss.Feeds, std.Log } {
         }
         let items = rss.Feeds.items(url, ctx.client) catch {
             e => {
-                std.Log.log(.Warn, "rss.tools", "get_item failed", [.Str("feed", url), .Str("item_id", input.itemId), .Str("error", e.message())])
+                std.Log.log(.Warn, "rss.tools", "get_item failed", [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Str("error", e.shown())])
                 fail mcpx.ToolError { message: e.message() }
             },
         }
@@ -30,12 +30,13 @@ pub layer rss.Tools: mcpx.Tools needs { rss.Feeds, std.Log } {
             if i.id == input.itemId { break i.clone() }
         } else {
             let message = "${url} no longer lists the item ${input.itemId}"
-            std.Log.log(.Warn, "rss.tools", "get_item failed", [.Str("feed", url), .Str("item_id", input.itemId), .Str("error", message)])
+            let shown = "${rss.url_shown(url)} no longer lists the item ${input.itemId}"
+            std.Log.log(.Warn, "rss.tools", "get_item failed", [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Str("error", shown)])
             fail mcpx.ToolError { message }
         }
         let detail = rss.item_detail(url, item)
         let json = std.json.encode(detail)
-        std.Log.log(.Info, "rss.tools", "get_item answered", [.Str("feed", url), .Str("item_id", input.itemId), .Uint("content_chars", (detail.content ?? "").len())])
+        std.Log.log(.Info, "rss.tools", "get_item answered", [.Str("feed", rss.url_shown(url)), .Str("item_id", input.itemId), .Uint("content_chars", (detail.content ?? "").len())])
         mcpx.CallToolResult { content: [mcpx.text(json)], structured: json }
     }
 }
