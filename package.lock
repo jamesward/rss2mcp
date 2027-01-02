@@ -14,8 +14,8 @@ Lock {
       url: "https://github.com/jamesward/blood-feed"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "ae9f6dd4e2085691113343cfcbc9971386954f71"
-      hash: "blake3:af26f1d9426f72dff3793c131b8e7b2256b4992dbd6ef48450d5c43a307a836a"
+      commit: "9bfe2df1b49c3acb40af57aac5ebdefa008ab481"
+      hash: "blake3:ed219fc050005b09c1829913271b0b1a027522d9538f1bf59693e07362686385"
       deps: ["whatwg", "xml"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
@@ -24,8 +24,8 @@ Lock {
       url: "https://github.com/jamesward/blood-fetch"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "767caebb4bc29f892f6371b87a79c243410d48e6"
-      hash: "blake3:7186812f44c2203abee6070b08e0a6cdf02683706ce1a3a05fe854da3158a16b"
+      commit: "a1f3b77d4dc69dd4c8dcda1c026748a61e2759d1"
+      hash: "blake3:bc1a321c87302df027f5ca1b7b83231b1ff22f7b4813e211c3744e1e8041fabc"
       deps: ["http", "http.tls", "tls"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
@@ -164,8 +164,8 @@ Lock {
       url: "https://github.com/jamesward/blood-mcp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "303c82b7075be3196b5550f6bdf6ff299737a430"
-      hash: "blake3:245a6a8339abbd79eec0dd402a41166aead594244d2497819a5f27bd9ce43742"
+      commit: "959bf723149b352059300af56fa30ee59e9babd9"
+      hash: "blake3:a6c991fee7e1c040894cf083abd440403abbbb5613f36ade5122cd449e1c299b"
       deps: ["crypto", "http", "http.tls", "jose", "jsonrpc", "mcp", "mcp.client", "mcp.events", "mcp.http", "mcp.oauth", "mcp.skills", "mcp.tasks", "tls", "yaml"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }
@@ -202,8 +202,8 @@ Lock {
       url: "https://github.com/jamesward/blood-testcontainers"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "630a4c65a6c48f60db2e86ba2937b6d43ecc3927"
-      hash: "blake3:d3e4889eaafac89b8b2a7afbeb3f680914b3b464344febdeb06fa44156bdf5a4"
+      commit: "5858ba417ed2313ffe64c011f1072e9da05df419"
+      hash: "blake3:41b4c653ccb7bde2bb677283e5da6b3b1741550b95db76c2636ecf7b1b5bbab6"
       deps: ["http", "tar"]
       test_only: true
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
@@ -233,8 +233,8 @@ Lock {
       url: "https://github.com/jamesward/blood-html"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "22742a716fca0d621c99733da705dbe3b46fe551"
-      hash: "blake3:2d9cbed5129e1b1cf334a1eb40744cb860d598196a23e5b85e4d7bce749e69a2"
+      commit: "8cc9e7b1cd4ae9d7887f9d3d812e851326c8b634"
+      hash: "blake3:2134c132cf0d2b42a3fb622dad69af190da6a5b87b0579be33c3ccf30fe1a91b"
       deps: ["html"]
     }
     LockedDep {
