@@ -17,7 +17,7 @@ pub const rss.MAX_URL: u64 = 2_048
 pub const rss.MAX_KEYWORDS: u64 = 20
 pub const rss.MAX_KEYWORD: u64 = 100
 
-/// The URL as `/health` shows it: without its query, which can carry a token.
+/// The URL as `/health` and the logs show it: without its query, which can carry a token.
 pub fn rss.url_shown(url: str) -> str { mcpx.url_shown(url) }
 
 /// Wall time `ms` (milliseconds since the epoch) as RFC 3339.
@@ -199,6 +199,22 @@ pub fn rss.FeedError.message(e: rss.FeedError) -> str {
         .Undated { url, items } => "${url} has ${items} items but none has a date (pubDate or updated), so new ones can't be detected",
         .Busy { url, reason } => "Can't read ${url} now: ${reason}",
     }
+}
+
+/// `message`, with the URL as `rss.url_shown` gives it: for the logs and `/health`.
+pub fn rss.FeedError.shown(e: rss.FeedError) -> str {
+    let hidden = match e {
+        .Invalid { url, reason } => rss.FeedError.Invalid { url: rss.url_shown(url), reason: reason.clone() },
+        .Blocked { url, reason } => rss.FeedError.Blocked { url: rss.url_shown(url), reason: reason.clone() },
+        .Unreachable { url, reason } => rss.FeedError.Unreachable { url: rss.url_shown(url), reason: reason.clone() },
+        .HttpStatus { url, status } => rss.FeedError.HttpStatus { url: rss.url_shown(url), status },
+        .TooLarge { url, max_bytes } => rss.FeedError.TooLarge { url: rss.url_shown(url), max_bytes },
+        .TooManyRedirects { url } => rss.FeedError.TooManyRedirects { url: rss.url_shown(url) },
+        .Unparseable { url, reason } => rss.FeedError.Unparseable { url: rss.url_shown(url), reason: reason.clone() },
+        .Undated { url, items } => rss.FeedError.Undated { url: rss.url_shown(url), items },
+        .Busy { url, reason } => rss.FeedError.Busy { url: rss.url_shown(url), reason: reason.clone() },
+    }
+    hidden.message()
 }
 
 /// A failure that may pass: the feed was read before, and may be read again.

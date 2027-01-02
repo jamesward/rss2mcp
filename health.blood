@@ -118,8 +118,11 @@ pub layer rss.RequestLog: http.Exchange needs { http.Exchange, std.Log } {
             let shown_session = if session.is_empty() { "-" } else if session.len() > 8 { "${session[0..8]}…" } else { session.clone() }
             let auth = req.header("authorization") ?? ""
             let scheme = if auth.is_empty() { "none" } else { auth.split(" ")[0].clone() }
-            std.Log.log(.Info, "rss.http", "Request received", [
-                .Str("request_id", rss.header_or_dash(req, "x-request-id")),
+            // Heroku's router sets X-Request-ID; a request without one logs none.
+            let fields: Vec<std.log.Field> = []
+            let id = req.header("x-request-id") ?? ""
+            if !id.is_empty() { fields.push(.Str("request_id", id)) }
+            let rest: [std.log.Field] = [
                 .Str("http_method", http.method_name(req.method())),
                 .Str("path", path),
                 .Str("user_agent", rss.header_or_dash(req, "user-agent")),
@@ -131,7 +134,9 @@ pub layer rss.RequestLog: http.Exchange needs { http.Exchange, std.Log } {
                 .Str("content_type", rss.header_or_dash(req, "content-type")),
                 .Str("content_length", rss.header_or_dash(req, "content-length")),
                 .Str("accept", rss.header_or_dash(req, "accept")),
-            ])
+            ]
+            for f in rest { fields.push(f) }
+            std.Log.log(.Info, "rss.http", "Request received", fields)
         }
         http.Exchange.check_head(meta, req)
     }

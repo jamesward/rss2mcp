@@ -255,7 +255,7 @@ priv fn finish_fetch(mut s: FeedsState, config: rss.FeedsConfig, url: str, got: 
         .Err(err) => {
             e.stats.failures += 1
             e.stats.consecutiveFailures += 1
-            e.stats.lastError = err.message()
+            e.stats.lastError = err.shown()
             e.error = .Some(err.clone())
             e.retry_at = done + config.backoff_after(e.stats.consecutiveFailures)
             e.stats.backingOffUntil = time_text(e.retry_at)
@@ -372,7 +372,7 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) ->
         .Ok(r) => r,
         .Err(e) => {
             let err = rss.feed_error(e)
-            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", url), .Str("error", err.message()), .Uint("duration_ms", ms)])
+            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", rss.url_shown(url)), .Str("error", err.shown()), .Uint("duration_ms", ms)])
             fail err
         },
     }
@@ -380,11 +380,11 @@ pub fn rss.fetch_feed(config: rss.FeedsConfig, url: str, mut tls12: Vec<str>) ->
     match parsed {
         .Ok(items) => {
             let newest = if items.is_empty() { "-" } else { time_text(items[0].published) }
-            std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", url), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("tls12", r.tls12)])
+            std.Log.log(.Info, "rss.feeds", "Feed fetched", [.Str("feed", rss.url_shown(url)), .Uint("bytes", r.body.len()), .Uint("items", items.len()), .Str("newest", newest), .Uint("duration_ms", ms), .Bool("tls12", r.tls12)])
             items
         },
         .Err(e) => {
-            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", url), .Str("error", e.message()), .Uint("duration_ms", ms)])
+            std.Log.log(.Warn, "rss.feeds", "Feed fetch failed", [.Str("feed", rss.url_shown(url)), .Str("error", e.shown()), .Uint("duration_ms", ms)])
             fail e
         },
     }

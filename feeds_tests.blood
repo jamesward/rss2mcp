@@ -112,6 +112,37 @@ test "feeds: what a feed site's failures are" {
     }
 }
 
+test "feeds: a feed's query, which can carry a token, is in neither the logs nor /health" {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Sim, rss.Feeds.Http(local_feeds()) } {
+        let (site, port) = feed_site()?
+        defer std.sys.Net.close_quiet(move site)
+        let base = "http://127.0.0.1:${port}"
+        let got = scope {
+            let server = fork { serve_feeds(site) }
+            defer std.tasks.Task.cancel(move server)
+            read_feed("${base}/missing?token=s3cret")
+        }
+        let .Err(e) = got else { return assert false }
+        // The reader gets its own URL back; the logs and /health don't keep the query.
+        assert e.message() == "${base}/missing?token=s3cret answered HTTP 404"
+        assert e.shown() == "${base}/missing?… answered HTTP 404"
+        let stats = rss.Feeds.stats()
+        assert stats.len() == 1
+        assert stats[0].1.lastError == "${base}/missing?… answered HTTP 404"
+        let failed = for r in std.sim.Log.events() {
+            if r.msg == "Feed fetch failed" { break r.clone() }
+        } else { return assert false }
+        assert failed.level == .Warn
+        assert rss.field_of(failed, "feed") == "${base}/missing?…"
+        assert rss.field_of(failed, "error") == "${base}/missing?… answered HTTP 404"
+        for r in std.sim.Log.records() {
+            for f in r.fields {
+                if f.value is .Str(v) { assert !v.contains("s3cret") }
+            }
+        }
+    }
+}
+
 test "feeds: a host at a non-public address is refused" {
     provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null, rss.Feeds.Http(rss.FeedsConfig { tls12_fallback: false }) } {
         let (site, port) = feed_site()?

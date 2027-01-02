@@ -307,6 +307,56 @@ test "rss2mcp: ChatGPT (openai-mcp) gets its dialect on a 2025 session; others d
     }
 }
 
+/// Field `key` of log record `r`, when it's text; `""` otherwise.
+fn rss.field_of(r: std.log.Record, key: str) -> str {
+    for f in r.fields {
+        if f.key == key && f.value is .Str(v) { return v.clone() }
+    }
+    ""
+}
+
+/// Whether log record `r` has field `key`.
+fn rss.has_field(r: std.log.Record, key: str) -> bool {
+    for f in r.fields {
+        if f.key == key { return true }
+    }
+    false
+}
+
+test "rss2mcp: the request log carries the router's X-Request-ID, and a request without one has none" {
+    provide { tls.Unaudited, crypto.Unaudited, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Sim, mcpx.Sessions.Memory, rss.Feeds.Http(local_feeds()), rss.Tools, rss.ItemEvents(200), mcpx.Webhooks.Memory(test_hooks()) } {
+        let listener = mcpx.listen_local(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let (with_id, without) = scope {
+            let server = fork {
+                provide { mcpx.Resources.None, mcpx.Prompts.None, mcpx.Completions.None, mcpx.TokenVerifier.None, rss.Routes } {
+                    mcpx.serve_http_with(rss.server(), mcpx.HttpConfig { path: "/", workers: 4, allowed_hosts: ["*"] }, .None, listener)
+                }
+            }
+            defer std.tasks.Task.cancel(move server)
+            (
+                get_root(port, "Host: rss2mcp.example.dev\r\nAccept: text/html\r\nX-Request-ID: 5b0f1c2e-aaaa-bbbb-cccc-0123456789ab\r\nUser-Agent: with-id\r\n"),
+                get_root(port, "Host: rss2mcp.example.dev\r\nAccept: text/html\r\nUser-Agent: without-id\r\n"),
+            )
+        }
+        assert with_id.0 == 200
+        assert without.0 == 200
+        let received: Vec<std.log.Record> = []
+        for r in std.sim.Log.events() {
+            if r.msg == "Request received" { received.push(r.clone()) }
+        }
+        let tagged = for r in received {
+            if rss.field_of(r, "user_agent") == "with-id" { break r.clone() }
+        } else { return assert false }
+        assert rss.field_of(tagged, "request_id") == "5b0f1c2e-aaaa-bbbb-cccc-0123456789ab"
+        let plain = for r in received {
+            if rss.field_of(r, "user_agent") == "without-id" { break r.clone() }
+        } else { return assert false }
+        assert !rss.has_field(plain, "request_id")
+    }
+}
+
 /// `GET /` on `port` with `headers`; answers the status, the head and the body.
 priv fn get_root(port: u16, headers: str) -> (u16, str, str) needs { std.sys.Net } {
     let got = try {
